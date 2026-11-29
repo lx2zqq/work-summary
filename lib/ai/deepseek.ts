@@ -220,6 +220,17 @@ function toMessages(context: PromptContext): ChatCompletionMessageParam[] {
   }));
 }
 
+/** 工具循环和降级路径可能重复命中同一条记忆，按 id 去重后返回 */
+function uniqueMemoriesById(
+  items: MemoryPromptItem[],
+): MemoryPromptItem[] {
+  const map = new Map<string, MemoryPromptItem>();
+
+  for (const item of items) map.set(item.id, item);
+
+  return [...map.values()];
+}
+
 export async function generateDraftWithUsage(
   context: PromptContext,
   options: GenerateOptions = {},
@@ -241,7 +252,7 @@ export async function generateDraftWithUsage(
   let toolRounds = 1;
   let degraded = false;
   let toolCallNames: string[] = [];
-  let memories: MemoryPromptItem[] = context.memories;
+  let memories = uniqueMemoriesById(context.memories);
 
   const useTools =
     context.toolsEnabled === true &&
@@ -264,7 +275,7 @@ export async function generateDraftWithUsage(
       usage.completionTokens += result.completionTokens;
       toolRounds = result.rounds;
       toolCallNames = result.toolCallNames;
-      memories = result.memories;
+      memories = uniqueMemoriesById(result.memories);
     } catch (error) {
       // 模型不支持 tools 时退回预注入，保证换模型后线上不中断
       if (!isToolsUnsupportedError(error)) throw error;
@@ -290,7 +301,9 @@ export async function generateDraftWithUsage(
         ...fallbackContext,
         toolsEnabled: false,
       });
-      memories = fallbackContext?.memories ?? context.memories;
+      memories = uniqueMemoriesById(
+        fallbackContext?.memories ?? context.memories,
+      );
 
       const fallback = await callOnce({
         client,

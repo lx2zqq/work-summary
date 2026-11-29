@@ -44,6 +44,7 @@ import {
   type ReviewListItem,
   type ReviewRecord,
   type ReviewStyle,
+  type SavedMemorySummary,
   type Student,
   type StudentStatus,
   type WeeklyReport,
@@ -861,6 +862,7 @@ export async function findMemories(input: {
     category: row.category,
     content: row.content,
     importance: row.importance,
+    lifecycle: row.lifecycle,
   }));
 }
 
@@ -974,7 +976,12 @@ export async function saveExtractedMemories(input: {
   date: string;
   items: ExtractedMemory[];
   students: Student[];
-}): Promise<{ created: number; updated: number; extractedAt: string }> {
+}): Promise<{
+  created: number;
+  updated: number;
+  extractedAt: string;
+  savedMemories: SavedMemorySummary[];
+}> {
   return getDb().transaction(async (tx) => {
     const now = new Date();
     const rows = await tx
@@ -990,6 +997,25 @@ export async function saveExtractedMemories(input: {
     const working = [...existing];
     const createdIds: string[] = [];
     const touchedIds = new Set<string>();
+    const savedMemories: SavedMemorySummary[] = [];
+    const savedIndex = new Map<string, number>();
+
+    const recordSaved = (item: SavedMemorySummary) => {
+      const index = savedIndex.get(item.id);
+
+      if (index === undefined) {
+        savedIndex.set(item.id, savedMemories.length);
+        savedMemories.push(item);
+        return;
+      }
+
+      // 同一次提取里先新增后更新时保留 created，内容取最新
+      const previous = savedMemories[index];
+      savedMemories[index] = {
+        ...item,
+        action: previous.action === "created" ? "created" : item.action,
+      };
+    };
 
     const sameStudent = (
       memory: Memory,
@@ -1036,9 +1062,25 @@ export async function saveExtractedMemories(input: {
           updatedAt: new Date(),
         })
         .where(eq(memories.id, id))
-        .returning({ id: memories.id });
+        .returning({
+          id: memories.id,
+          studentName: memories.studentName,
+          category: memories.category,
+          content: memories.content,
+          importance: memories.importance,
+        });
 
-      if (row) touchedIds.add(row.id);
+      if (row) {
+        touchedIds.add(row.id);
+        recordSaved({
+          id: row.id,
+          studentName: row.studentName,
+          category: row.category,
+          content: row.content,
+          importance: row.importance,
+          action: "updated",
+        });
+      }
     };
 
     for (const item of input.items) {
@@ -1110,6 +1152,14 @@ export async function saveExtractedMemories(input: {
         createdIds.push(created.id);
         touchedIds.add(created.id);
         working.push(mapMemory(created));
+        recordSaved({
+          id: created.id,
+          studentName: created.studentName,
+          category: created.category,
+          content: created.content,
+          importance: created.importance,
+          action: "created",
+        });
       }
     }
 
@@ -1123,6 +1173,7 @@ export async function saveExtractedMemories(input: {
       created: createdIds.length,
       updated: Math.max(0, touchedIds.size - createdIds.length),
       extractedAt: extractedAt.toISOString(),
+      savedMemories,
     };
   });
 }

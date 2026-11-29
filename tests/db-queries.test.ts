@@ -205,7 +205,54 @@ describe("saveExtractedMemories", () => {
 
     expect(result.created).toBe(1);
     expect(result.updated).toBe(0);
+    expect(result.savedMemories).toHaveLength(1);
+    expect(result.savedMemories[0]).toMatchObject({
+      studentName: null,
+      category: "工作流程",
+      content: "每周五汇总本周课时。",
+      importance: 2,
+      action: "created",
+    });
     expect(await listMemories(20)).toHaveLength(1);
+  });
+
+  it("更新已有记忆时返回 updated 明细", async () => {
+    const memory = await createMemory({
+      scope: "general",
+      studentId: null,
+      studentName: null,
+      category: "工作流程",
+      content: "每周五汇总本周课时。",
+      importance: 2,
+    });
+
+    const result = await saveExtractedMemories({
+      date: "2026-11-27",
+      students: [],
+      items: [
+        {
+          id: memory.id,
+          scope: "general",
+          studentName: null,
+          category: "工作流程",
+          content: "每周五汇总本周课时和作业。",
+          importance: 3,
+        },
+      ],
+    });
+
+    expect(result.created).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(result.savedMemories).toEqual([
+      {
+        id: memory.id,
+        studentName: null,
+        category: "工作流程",
+        content: "每周五汇总本周课时和作业。",
+        importance: 3,
+        action: "updated",
+      },
+    ]);
   });
 });
 

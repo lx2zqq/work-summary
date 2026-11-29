@@ -82,6 +82,7 @@ describe("selectMemoriesForPrompt", () => {
       "general",
       "zhang",
     ]);
+    expect(selected[0].lifecycle).toBe("permanent");
   });
 
   it("名单里没有但今天提到的学生，也带出记忆", () => {

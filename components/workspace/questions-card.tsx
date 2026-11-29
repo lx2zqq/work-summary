@@ -7,8 +7,12 @@ import {
   SkipForward,
   Sparkles,
 } from "lucide-react";
-import Link from "next/link";
-import { useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,12 +27,23 @@ import {
   toggleAnswerOption,
   type QuestionAnswer,
 } from "@/lib/answers";
+import {
+  buildQuestionsKey,
+  clearFollowUpDraft,
+  getFollowUpAnswers,
+  getFollowUpServerSnapshot,
+  seedFollowUpAnswers,
+  subscribeFollowUpDrafts,
+  syncFollowUpDraftKey,
+  updateFollowUpAnswer,
+} from "@/lib/followup-draft-store";
 import type {
   FollowUpQuestion,
   MemoryPromptItem,
   QAPair,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { UsedMemoriesDrawer } from "./used-memories-drawer";
 
 type Props = {
   questions: FollowUpQuestion[];
@@ -37,11 +52,22 @@ type Props = {
   loading: boolean;
   memories: MemoryPromptItem[];
   initialAnswers?: Record<string, QuestionAnswer>;
-  onSubmit: (answers: QAPair[]) => void;
-  onSkip: () => void;
+  /** 草稿按日期隔离，live 与 demo 使用不同命名空间 */
+  date: string;
+  mode?: "live" | "demo";
+  onSubmit: (answers: QAPair[]) => void | Promise<boolean | void>;
+  onSkip: () => void | Promise<boolean | void>;
   /** 演示模式：记忆链接改为登录页 */
   demoMode?: boolean;
 };
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Promise<unknown>).then === "function"
+  );
+}
 
 export function QuestionsCard({
   questions,
@@ -50,55 +76,72 @@ export function QuestionsCard({
   loading,
   memories,
   initialAnswers,
+  date,
+  mode = "live",
   onSubmit,
   onSkip,
   demoMode = false,
 }: Props) {
-  const [answers, setAnswers] = useState<Record<string, QuestionAnswer>>(
-    () => initialAnswers ?? {},
+  const questionsKey = useMemo(
+    () => buildQuestionsKey(questions),
+    [questions],
   );
+  const answers = useSyncExternalStore(
+    subscribeFollowUpDrafts,
+    () => getFollowUpAnswers(mode, date, questionsKey),
+    getFollowUpServerSnapshot,
+  );
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
+
+  // 新返回一轮不同问题时，旧签名草稿立即失效
+  useEffect(() => {
+    syncFollowUpDraftKey(mode, date, questionsKey);
+  }, [mode, date, questionsKey]);
+
+  // 生成失败重试时补回已提交答案，不覆盖之后的手动修改
+  useEffect(() => {
+    if (!initialAnswers) return;
+    seedFollowUpAnswers(mode, date, questionsKey, initialAnswers);
+  }, [mode, date, questionsKey, initialAnswers]);
 
   function getAnswer(id: string): QuestionAnswer {
     return answers[id] ?? EMPTY_ANSWER;
   }
 
   function toggleOption(question: FollowUpQuestion, option: string) {
-    setAnswers((previous) => ({
-      ...previous,
-      [question.id]: toggleAnswerOption(
-        previous[question.id] ?? EMPTY_ANSWER,
-        option,
-        question.multiple,
-      ),
-    }));
+    updateFollowUpAnswer(mode, date, questionsKey, question.id, (current) =>
+      toggleAnswerOption(current, option, question.multiple),
+    );
   }
 
   function setCustom(question: FollowUpQuestion, value: string) {
-    setAnswers((previous) => ({
-      ...previous,
-      [question.id]: setAnswerCustom(
-        previous[question.id] ?? EMPTY_ANSWER,
-        value,
-      ),
-    }));
+    updateFollowUpAnswer(mode, date, questionsKey, question.id, (current) =>
+      setAnswerCustom(current, value),
+    );
   }
 
   function skipQuestion(question: FollowUpQuestion) {
-    setAnswers((previous) => ({
-      ...previous,
-      [question.id]: setAnswerSkip(
-        previous[question.id] ?? EMPTY_ANSWER,
-      ),
-    }));
+    updateFollowUpAnswer(mode, date, questionsKey, question.id, (current) =>
+      setAnswerSkip(current),
+    );
   }
 
   function undoSkip(question: FollowUpQuestion) {
-    setAnswers((previous) => ({
-      ...previous,
-      [question.id]: clearAnswerSkip(
-        previous[question.id] ?? EMPTY_ANSWER,
-      ),
-    }));
+    updateFollowUpAnswer(mode, date, questionsKey, question.id, (current) =>
+      clearAnswerSkip(current),
+    );
+  }
+
+  /** 提交或跳过成功发出后清空旧草稿；失败时保留，便于重试 */
+  async function settleDraft(
+    result: void | Promise<boolean | void>,
+  ): Promise<void> {
+    if (isPromiseLike(result)) {
+      const ok = await result;
+      if (ok === false) return;
+    }
+
+    clearFollowUpDraft(mode, date);
   }
 
   function handleSubmit() {
@@ -122,7 +165,13 @@ export function QuestionsCard({
       return;
     }
 
-    onSubmit(pairs);
+    const result = onSubmit(pairs);
+    void settleDraft(result).catch(() => {});
+  }
+
+  function handleSkip() {
+    const result = onSkip();
+    void settleDraft(result).catch(() => {});
   }
 
   return (
@@ -177,12 +226,13 @@ export function QuestionsCard({
                     +{memories.length - 3}
                   </span>
                 ) : null}
-                <Link
-                  href={demoMode ? "/login" : "/memories"}
-                  className="underline"
+                <button
+                  type="button"
+                  onClick={() => setMemoriesOpen(true)}
+                  className="font-medium underline underline-offset-2 transition-colors hover:text-ink"
                 >
-                  查看
-                </Link>
+                  查看记忆
+                </button>
               </div>
             ) : null}
           </div>
@@ -302,7 +352,7 @@ export function QuestionsCard({
         <Button
           variant="ghost"
           size="sm"
-          onClick={onSkip}
+          onClick={handleSkip}
           disabled={loading}
         >
           <SkipForward className="h-4 w-4" />
@@ -318,6 +368,14 @@ export function QuestionsCard({
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
+
+      <UsedMemoriesDrawer
+        open={memoriesOpen}
+        onOpenChange={setMemoriesOpen}
+        memories={memories}
+        scene="questions"
+        demoMode={demoMode}
+      />
     </section>
   );
 }

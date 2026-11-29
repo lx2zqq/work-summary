@@ -2,17 +2,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   beginGeneration,
   clearGeneration,
+  clearUsedMemories,
   failGeneration,
   generationMatchesReview,
   getGenerationJob,
+  getUsedMemories,
   markGenerationSaveFailed,
   markGenerationSaved,
+  rememberUsedMemories,
   resetGenerationStore,
   subscribeGeneration,
+  subscribeUsedMemories,
   updateGenerationResult,
 } from "@/lib/generation-store";
 import {
   emptyDraft,
+  type MemoryPromptItem,
   type ReviewRecord,
 } from "@/lib/types";
 
@@ -194,5 +199,53 @@ describe("generation store", () => {
     unsubscribe();
     markGenerationSaved(job.id, "2026-11-15T10:00:00.000Z");
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("used memories store", () => {
+  const memories: MemoryPromptItem[] = [
+    {
+      id: "memory-1",
+      scope: "student",
+      studentName: "林小满",
+      category: "家长沟通",
+      content: "妈妈偏好微信沟通。",
+      importance: 2,
+      lifecycle: "permanent",
+    },
+  ];
+
+  it("按日期缓存本轮用到的记忆并通知订阅者", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeUsedMemories(listener);
+
+    rememberUsedMemories(BASE.date, memories);
+
+    expect(getUsedMemories(BASE.date)).toEqual(memories);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // 内容相同不重复触发渲染
+    rememberUsedMemories(BASE.date, memories.map((item) => ({ ...item })));
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+  });
+
+  it("不同日期的缓存互不影响", () => {
+    rememberUsedMemories("2026-11-15", memories);
+    rememberUsedMemories("2026-11-16", []);
+
+    expect(getUsedMemories("2026-11-15")).toHaveLength(1);
+    expect(getUsedMemories("2026-11-16")).toEqual([]);
+  });
+
+  it("清空只影响指定日期", () => {
+    rememberUsedMemories("2026-11-15", memories);
+    rememberUsedMemories("2026-11-16", memories);
+
+    clearUsedMemories("2026-11-15");
+
+    expect(getUsedMemories("2026-11-15")).toEqual([]);
+    expect(getUsedMemories("2026-11-16")).toHaveLength(1);
   });
 });

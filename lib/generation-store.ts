@@ -52,9 +52,21 @@ type BeginInput = {
 };
 
 const STORAGE_KEY = "work-summary:generation-job-v1";
+const USED_MEMORIES_STORAGE_KEY = "work-summary:used-memories-v1";
+/** 只缓存最近几个日期，避免 sessionStorage 无限增长 */
+const MAX_CACHED_MEMORY_DATES = 12;
+const EMPTY_MEMORIES: MemoryPromptItem[] = [];
+
+type UsedMemoriesEntry = {
+  items: MemoryPromptItem[];
+  updatedAt: number;
+};
 
 let activeJob: GenerationJob | null = null;
 const listeners = new Set<() => void>();
+const usedMemoriesByDate = new Map<string, UsedMemoriesEntry>();
+const usedMemoriesListeners = new Set<() => void>();
+let usedMemoriesHydrated = false;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -111,6 +123,146 @@ export function getGenerationJob(): GenerationJob | null {
 
 export function getGenerationServerSnapshot(): null {
   return null;
+}
+
+function emitUsedMemories() {
+  for (const listener of usedMemoriesListeners) listener();
+}
+
+function isPromptMemory(value: unknown): value is MemoryPromptItem {
+  if (!value || typeof value !== "object") return false;
+
+  const record = value as Record<string, unknown>;
+  return typeof record.id === "string" && typeof record.content === "string";
+}
+
+/** sessionStorage 只做兜底，格式异常时按没有缓存处理 */
+function ensureUsedMemoriesHydrated() {
+  if (usedMemoriesHydrated) return;
+  usedMemoriesHydrated = true;
+  if (!isBrowser()) return;
+
+  try {
+    const raw = window.sessionStorage.getItem(USED_MEMORIES_STORAGE_KEY);
+    if (!raw) return;
+
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return;
+    }
+
+    for (const [date, value] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!value || typeof value !== "object") continue;
+
+      const record = value as Record<string, unknown>;
+      if (!Array.isArray(record.items)) continue;
+
+      usedMemoriesByDate.set(date, {
+        items: record.items.filter(isPromptMemory),
+        updatedAt:
+          typeof record.updatedAt === "number"
+            ? record.updatedAt
+            : Date.now(),
+      });
+    }
+  } catch {
+    // 存储损坏时忽略缓存
+  }
+}
+
+function persistUsedMemories() {
+  if (!isBrowser()) return;
+
+  try {
+    const entries = [...usedMemoriesByDate.entries()]
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, MAX_CACHED_MEMORY_DATES);
+    const payload: Record<string, UsedMemoriesEntry> = {};
+
+    for (const [date, entry] of entries) payload[date] = entry;
+
+    window.sessionStorage.setItem(
+      USED_MEMORIES_STORAGE_KEY,
+      JSON.stringify(payload),
+    );
+  } catch {
+    // 浏览器禁用存储时只保留内存状态
+  }
+}
+
+function sameMemories(a: MemoryPromptItem[], b: MemoryPromptItem[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, index) =>
+        item.id === b[index].id &&
+        item.content === b[index].content &&
+        item.importance === b[index].importance &&
+        item.category === b[index].category &&
+        item.studentName === b[index].studentName &&
+        item.lifecycle === b[index].lifecycle,
+    )
+  );
+}
+
+export function subscribeUsedMemories(listener: () => void): () => void {
+  usedMemoriesListeners.add(listener);
+  return () => {
+    usedMemoriesListeners.delete(listener);
+  };
+}
+
+export function getUsedMemoriesServerSnapshot(): MemoryPromptItem[] {
+  return EMPTY_MEMORIES;
+}
+
+/** 按日期读取本轮实际用到的记忆；切页返回时直接复用 */
+export function getUsedMemories(date: string): MemoryPromptItem[] {
+  ensureUsedMemoriesHydrated();
+  return usedMemoriesByDate.get(date)?.items ?? EMPTY_MEMORIES;
+}
+
+export function rememberUsedMemories(
+  date: string,
+  items: MemoryPromptItem[],
+): void {
+  ensureUsedMemoriesHydrated();
+
+  const current = usedMemoriesByDate.get(date);
+  if (current && sameMemories(current.items, items)) return;
+
+  usedMemoriesByDate.set(date, {
+    items: [...items],
+    updatedAt: Date.now(),
+  });
+  persistUsedMemories();
+  emitUsedMemories();
+}
+
+export function clearUsedMemories(date: string): void {
+  ensureUsedMemoriesHydrated();
+  if (!usedMemoriesByDate.delete(date)) return;
+
+  persistUsedMemories();
+  emitUsedMemories();
+}
+
+/** 退出登录或测试时使用 */
+export function resetUsedMemoriesStore(): void {
+  usedMemoriesByDate.clear();
+  usedMemoriesHydrated = false;
+
+  if (isBrowser()) {
+    try {
+      window.sessionStorage.removeItem(USED_MEMORIES_STORAGE_KEY);
+    } catch {
+      // 忽略存储异常
+    }
+  }
+
+  emitUsedMemories();
 }
 
 export function beginGeneration(input: BeginInput): GenerationJob {
@@ -194,6 +346,7 @@ export function clearGeneration(id?: string): void {
 /** 退出登录或测试时彻底清空 */
 export function resetGenerationStore(): void {
   setJob(null);
+  resetUsedMemoriesStore();
 }
 
 export function readPersistedGeneration(): GenerationJob | null {

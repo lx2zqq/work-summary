@@ -1,7 +1,6 @@
 "use client";
 
 import { Brain, Check, Copy, FileText, Pencil } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ChiikawaMascot } from "@/components/mascots";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { MemoryPromptItem } from "@/lib/types";
 import { formatSavedAt } from "@/lib/utils";
+import { UsedMemoriesDrawer } from "./used-memories-drawer";
 
 /** 没有正文时的干净空状态，可以切换查看示例 */
 function EmptyPreview({ sampleText }: { sampleText: string }) {
@@ -94,6 +94,7 @@ export function DraftCard({
   const displayContent = hasContent && !loading;
   const charCount = finalText.replace(/\s/g, "").length;
   const [copied, setCopied] = useState(false);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -130,12 +131,13 @@ export function DraftCard({
               <p className="mt-0.5 flex items-center gap-1 text-[10px] text-ink-soft">
                 <Brain className="h-3 w-3" />
                 记忆 {memories.length} 条
-                <Link
-                  href={demoMode ? "/login" : "/memories"}
-                  className="underline"
+                <button
+                  type="button"
+                  onClick={() => setMemoriesOpen(true)}
+                  className="font-medium underline underline-offset-2 transition-colors hover:text-ink"
                 >
-                  查看
-                </Link>
+                  查看记忆
+                </button>
               </p>
             ) : null}
           </div>
@@ -231,6 +233,14 @@ export function DraftCard({
           </Button>
         </footer>
       ) : null}
+
+      <UsedMemoriesDrawer
+        open={memoriesOpen}
+        onOpenChange={setMemoriesOpen}
+        memories={memories}
+        scene="draft"
+        demoMode={demoMode}
+      />
     </section>
   );
 }

@@ -1,7 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { Segmented } from "@/components/ui/segmented";
 import {
@@ -12,7 +19,14 @@ import { trackClientEvent } from "@/lib/analytics/client";
 import { copyText } from "@/lib/clipboard";
 import { isValidISODate, relativeDateLabel, todayISO } from "@/lib/date";
 import { normalizeDraft } from "@/lib/draft";
-import { getGenerationJob } from "@/lib/generation-store";
+import { clearFollowUpDraft } from "@/lib/followup-draft-store";
+import {
+  getGenerationJob,
+  getUsedMemories,
+  getUsedMemoriesServerSnapshot,
+  rememberUsedMemories,
+  subscribeUsedMemories,
+} from "@/lib/generation-store";
 import {
   isMemoryExtractionStale,
   resolveMemoryCopyAction,
@@ -31,6 +45,7 @@ import {
   type ReviewDraft,
   type ReviewRecord,
   type ReviewStyle,
+  type SavedMemorySummary,
   type Student,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -39,6 +54,7 @@ import { DraftEditor } from "./draft-editor";
 import { QuestionsCard } from "./questions-card";
 import { RawInputCard } from "./raw-input-card";
 import { MemoryArchiveBanner } from "./memory-archive-banner";
+import { NewMemoriesBanner } from "./new-memories-banner";
 import { RecoveryBanner } from "./recovery-banner";
 import { useReviewGeneration } from "./use-review-generation";
 import { useWorkspaceAutosave } from "./use-workspace-autosave";
@@ -108,12 +124,26 @@ export function Workspace({
     string | null
   >(initialReview?.memoryExtractedAt ?? null);
   const [isExtractingMemories, setIsExtractingMemories] = useState(false);
+  const [newMemories, setNewMemories] = useState<
+    SavedMemorySummary[] | null
+  >(null);
+  // 每次提取结果变化时重建展示条，重置倒计时与收起状态
+  const [newMemoriesKey, setNewMemoriesKey] = useState(0);
   const [pendingMemories, setPendingMemories] = useState<Memory[]>([]);
   const [pendingMemoryBusyId, setPendingMemoryBusyId] = useState<
     string | null
   >(null);
-  const [usedMemories, setUsedMemories] = useState<MemoryPromptItem[]>(
-    jobForDate?.result?.memories ?? [],
+  // 本轮用到的记忆按日期缓存，切页回来仍能从 store 恢复
+  const usedMemories = useSyncExternalStore(
+    subscribeUsedMemories,
+    () => getUsedMemories(date),
+    getUsedMemoriesServerSnapshot,
+  );
+  const setUsedMemories = useCallback(
+    (memories: MemoryPromptItem[]) => {
+      rememberUsedMemories(date, memories);
+    },
+    [date],
   );
   const [restoredAnswers, setRestoredAnswers] = useState<
     Record<string, QuestionAnswer>
@@ -231,6 +261,10 @@ export function Workspace({
     [],
   );
 
+  const handleCloseNewMemories = useCallback(() => {
+    setNewMemories(null);
+  }, []);
+
   const loading = loadingKind !== null;
   const questioning = draft.questions.length > 0;
   // 轮次到上限后即使还残留旧问题，也不再把用户带回追问卡
@@ -297,7 +331,6 @@ export function Workspace({
       setSavedAt(review?.updatedAt ?? null);
       setArchived(Boolean(review?.finalText.trim()));
       setMemoryExtractedAt(review?.memoryExtractedAt ?? null);
-      setUsedMemories([]);
       setRestoredAnswers({});
       // 让仍挂在旧数据上的保存请求失效，避免误标新状态为已保存
       editRevisionRef.current += 1;
@@ -405,6 +438,7 @@ export function Workspace({
           error?: string;
           skipped?: boolean;
           count?: number;
+          savedMemories?: SavedMemorySummary[];
           extractedAt?: string;
         };
 
@@ -418,6 +452,15 @@ export function Workspace({
           setMemoryExtractedAt(
             data.extractedAt ?? new Date().toISOString(),
           );
+
+          const savedMemories = Array.isArray(data.savedMemories)
+            ? data.savedMemories
+            : [];
+
+          if (savedMemories.length > 0) {
+            setNewMemories(savedMemories);
+            setNewMemoriesKey((key) => key + 1);
+          }
 
           const count = data.count ?? 0;
 
@@ -562,16 +605,17 @@ export function Workspace({
 
   const handleGenerate = useCallback(() => {
     // 手动重新生成视为新一轮追问：重置轮次，但保留已输入内容和问答记录
+    clearFollowUpDraft("live", date);
     void runQuestions({
       style,
       answers: conversation,
       round: 0,
       conversationAfter: conversation,
     });
-  }, [runQuestions, style, conversation]);
+  }, [runQuestions, style, conversation, date]);
 
   const handleAnswers = useCallback(
-    async (answers: QAPair[]) => {
+    async (answers: QAPair[]): Promise<boolean> => {
       const nextConversation = [...conversation, ...answers];
       const nextRound = Math.min(round + 1, MAX_FOLLOW_UP_ROUNDS);
 
@@ -584,16 +628,15 @@ export function Workspace({
 
       if (nextRound >= MAX_FOLLOW_UP_ROUNDS) {
         toast.info(`已问完 ${MAX_FOLLOW_UP_ROUNDS} 轮，正在生成复盘`);
-        await runFinal({
+        return runFinal({
           style,
           answers: nextConversation,
           round: nextRound,
           conversationAfter: nextConversation,
         });
-        return;
       }
 
-      await runQuestions({
+      return runQuestions({
         style,
         answers: nextConversation,
         round: nextRound,
@@ -603,8 +646,8 @@ export function Workspace({
     [conversation, round, style, draft, date, runQuestions, runFinal],
   );
 
-  const handleSkipQuestions = useCallback(() => {
-    if (loading) return;
+  const handleSkipQuestions = useCallback(async (): Promise<boolean> => {
+    if (loading) return false;
 
     const nextRound = Math.min(round + 1, MAX_FOLLOW_UP_ROUNDS);
 
@@ -615,7 +658,7 @@ export function Workspace({
       skipped: true,
     });
 
-    void runFinal({
+    return runFinal({
       style,
       answers: conversation,
       round: nextRound,
@@ -671,6 +714,7 @@ export function Workspace({
       extractAbortRef.current = null;
       isExtractingMemoriesRef.current = false;
       setIsExtractingMemories(false);
+      setNewMemories(null);
 
       if (memoryToastIdRef.current) {
         toast.dismiss(memoryToastIdRef.current);
@@ -861,6 +905,14 @@ export function Workspace({
 
   return (
     <div className="space-y-4">
+      {newMemories && newMemories.length > 0 ? (
+        <NewMemoriesBanner
+          key={newMemoriesKey}
+          memories={newMemories}
+          onClose={handleCloseNewMemories}
+        />
+      ) : null}
+
       {pendingMemories.length > 0 ? (
         <MemoryArchiveBanner
           memories={pendingMemories}
@@ -976,9 +1028,9 @@ export function Workspace({
                 loading={loading}
                 memories={usedMemories}
                 initialAnswers={restoredAnswers}
-                onSubmit={(answers) => {
-                  void handleAnswers(answers);
-                }}
+                date={date}
+                mode="live"
+                onSubmit={handleAnswers}
                 onSkip={handleSkipQuestions}
               />
             ) : (

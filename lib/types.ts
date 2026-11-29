@@ -134,6 +134,17 @@ export type MemoryPromptItem = {
   category: MemoryCategory;
   content: string;
   importance: number;
+  lifecycle?: MemoryLifecycle;
+};
+
+/** 记忆提取接口返回的单条新增/更新记录，供前端直接展示 */
+export type SavedMemorySummary = {
+  id: string;
+  studentName: string | null;
+  category: MemoryCategory;
+  content: string;
+  importance: number;
+  action: "created" | "updated";
 };
 
 export type PhraseTheme = "general" | "exam" | "meeting" | "mistake";

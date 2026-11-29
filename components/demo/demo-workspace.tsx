@@ -15,6 +15,7 @@ import {
   DEMO_QUESTIONS,
   DEMO_THINKING_MS,
 } from "@/lib/demo-data";
+import { clearFollowUpDraft } from "@/lib/followup-draft-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
 import {
@@ -84,6 +85,7 @@ export function DemoWorkspace() {
 
   function handleGenerate() {
     if (loading) return;
+    clearFollowUpDraft("demo", today);
     setBaseline(rawInput.trim());
     setActiveTab("preview");
     runStep("正在检查有没有漏掉的信息…", () => {
@@ -130,6 +132,7 @@ export function DemoWorkspace() {
     category: memory.category,
     content: memory.content,
     importance: memory.importance,
+    lifecycle: memory.lifecycle,
   }));
 
   async function handleCopy() {
@@ -221,6 +224,8 @@ export function DemoWorkspace() {
                 maxRounds={MAX_FOLLOW_UP_ROUNDS}
                 loading={loading}
                 memories={promptMemories}
+                date={today}
+                mode="demo"
                 onSubmit={handleFinishQuestions}
                 onSkip={handleFinishQuestions}
                 demoMode

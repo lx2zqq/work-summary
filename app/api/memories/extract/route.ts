@@ -191,6 +191,7 @@ export async function POST(request: Request) {
     count: saved.created + saved.updated,
     created: saved.created,
     updated: saved.updated,
+    savedMemories: saved.savedMemories,
     extractedAt: saved.extractedAt,
   });
 }

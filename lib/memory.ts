@@ -152,14 +152,25 @@ export function selectMemoriesForPrompt(
         b.updatedAt.localeCompare(a.updatedAt),
     )
     .slice(0, limit)
-    .map(({ id, scope, studentName, category, content, importance }) => ({
-      id,
-      scope,
-      studentName,
-      category,
-      content,
-      importance,
-    }));
+    .map(
+      ({
+        id,
+        scope,
+        studentName,
+        category,
+        content,
+        importance,
+        lifecycle,
+      }) => ({
+        id,
+        scope,
+        studentName,
+        category,
+        content,
+        importance,
+        lifecycle,
+      }),
+    );
 }
 
 export function formatMemoriesForPrompt(

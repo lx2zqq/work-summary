@@ -781,8 +781,9 @@ export function WeeklyReportWorkspace({
         return;
       }
 
-      // 导出前先保存当前修改，保证下载的是最新版本（demo 保存到内存）
-      if (dirtyRef.current) {
+      // 从未保存过，或存在未保存修改时先保存，
+      // 避免自动带入年级人数后直接导出命中 404（demo 保存到内存）
+      if (!report || dirtyRef.current) {
         const saved = await saveReport({ silent: true });
         if (!saved) return;
       }
