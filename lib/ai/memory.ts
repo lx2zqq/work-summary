@@ -32,8 +32,8 @@ const MAX_STUDENT_NAMES = 200;
 const MAX_EXTRACTED_MEMORIES = 10;
 const MAX_MEMORY_CONTENT_CHARS = 300;
 const MAX_STUDENT_NAME_CHARS = 20;
-/** 两次解析都失败时，服务端日志里最多保留多少字符的原始输出 */
-const RAW_PREVIEW_CHARS = 600;
+/** 解析失败时，服务端日志里最多保留多少字符的原始输出 */
+const RAW_PREVIEW_CHARS = 500;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -238,7 +238,8 @@ function normalizeImportance(value: unknown): number {
 }
 
 function normalizeScope(value: unknown, studentName: string): MemoryScope {
-  if (value === "student" || value === "general") return value;
+  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (text === "student" || text === "general") return text;
   return studentName ? "student" : "general";
 }
 
@@ -265,8 +266,9 @@ function normalizeLifecycle(
   value: unknown,
   ttlDays: number | undefined,
 ): MemoryLifecycle {
-  if (value === "ephemeral") return "ephemeral";
-  if (value === "permanent") return "permanent";
+  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (text === "ephemeral") return "ephemeral";
+  if (text === "permanent") return "permanent";
 
   // 字段缺失但给了有效天数时，按阶段性记忆处理更符合模型意图
   return ttlDays !== undefined ? "ephemeral" : "permanent";
@@ -326,36 +328,72 @@ export function parseMemoryExtractResponse(raw: string): {
   }
 
   const memories: ExtractedMemory[] = [];
+  const skipped: string[] = [];
 
-  for (const item of items) {
-    const normalized = normalizeExtractedItem(item);
-    if (normalized) memories.push(normalized);
+  for (const [index, item] of items.entries()) {
     if (memories.length >= MAX_EXTRACTED_MEMORIES) break;
+
+    const normalized = normalizeExtractedItem(item);
+
+    if (!normalized) {
+      skipped.push(`第 ${index + 1} 条：缺少有效内容或学生姓名`);
+      continue;
+    }
+
+    // 单条校验失败只丢弃这一条，不让一条脏数据拖垮整批记忆
+    const result = memoryExtractionSchema.safeParse({ memories: [normalized] });
+
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      skipped.push(
+        `第 ${index + 1} 条 ${issue.path.join(".") || "root"}: ${issue.message}`,
+      );
+      continue;
+    }
+
+    memories.push(result.data.memories[0]);
   }
 
-  const result = memoryExtractionSchema.safeParse({ memories });
-  if (!result.success) {
-    const issues = result.error.issues
-      .slice(0, 3)
-      .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
-      .join("；");
-
-    return { memories: null, error: `JSON 字段不符合要求：${issues}` };
+  // 模型确实返回了条目、但全部不可用时，交给 repair prompt 重试
+  if (memories.length === 0 && skipped.length > 0) {
+    return {
+      memories: null,
+      error: `JSON 字段不符合要求：${skipped.slice(0, 3).join("；")}`,
+    };
   }
 
-  return { memories: result.data.memories, error: "" };
+  return { memories, error: "" };
 }
 
-/** 日志里只保留压缩后的截断预览，避免把整段学生信息刷进日志 */
+/** 日志里保留原始输出前 500 字符，便于定位截断或字段漂移 */
 function previewRaw(raw: string): string {
-  const compact = raw.replace(/\s+/g, " ").trim();
-  if (!compact) return "（空输出）";
+  const text = raw.trim();
+  if (!text) return "（空输出）";
 
-  const chars = Array.from(compact);
+  const chars = Array.from(text);
   return chars.length > RAW_PREVIEW_CHARS
     ? `${chars.slice(0, RAW_PREVIEW_CHARS).join("")}…`
-    : compact;
+    : text;
 }
+
+function logParseFailure(input: {
+  attempt: number;
+  error: string;
+  finishReason: string | null;
+  raw: string;
+}) {
+  console.error("[ai:memory] 记忆 JSON 解析失败", {
+    attempt: input.attempt,
+    finishReason: input.finishReason ?? "unknown",
+    error: input.error,
+    preview: previewRaw(input.raw),
+  });
+}
+
+type MemoryRequestResult = {
+  content: string;
+  finishReason: string | null;
+};
 
 async function requestMemories(input: {
   client: OpenAI;
@@ -363,20 +401,22 @@ async function requestMemories(input: {
   messages: ChatCompletionMessageParam[];
   signal?: AbortSignal;
   usage: AiUsage;
-}): Promise<string> {
+}): Promise<MemoryRequestResult> {
   try {
     const completion = await input.client.chat.completions.create(
       {
         model: input.model,
         messages: input.messages,
         temperature: 0.1,
-        max_tokens: 1200,
+        // 长复盘可能生成较多条目，留足输出预算避免被截断
+        max_tokens: 3000,
         response_format: { type: "json_object" },
       },
       { signal: input.signal },
     );
 
-    const content = completion.choices[0]?.message?.content?.trim() ?? "";
+    const choice = completion.choices[0];
+    const content = choice?.message?.content?.trim() ?? "";
 
     if (completion.usage) {
       input.usage.promptTokens += completion.usage.prompt_tokens ?? 0;
@@ -386,7 +426,10 @@ async function requestMemories(input: {
       );
     }
 
-    return content;
+    return {
+      content,
+      finishReason: choice?.finish_reason ?? null,
+    };
   } catch (error) {
     if (isAbortError(error, input.signal)) throw error;
 
@@ -439,7 +482,7 @@ export async function extractMemories(
   ];
 
   try {
-    const content = await requestMemories({
+    const firstResult = await requestMemories({
       client,
       model,
       messages,
@@ -447,27 +490,34 @@ export async function extractMemories(
       usage,
     });
 
-    const first = parseMemoryExtractResponse(content);
+    const first = parseMemoryExtractResponse(firstResult.content);
     if (first.memories) {
       return dedupeExtracted(first.memories, input.existing);
     }
 
     if (options?.signal?.aborted) throw createAbortError();
 
-    // 首次解析失败属于可恢复抖动，不打印正文，只留一条简短记录
-    console.info(
-      `[ai:memory] 首次输出无法解析（${first.error}），自动重试一次`,
-    );
+    logParseFailure({
+      attempt: 1,
+      error: first.error,
+      finishReason: firstResult.finishReason,
+      raw: firstResult.content,
+    });
+    console.info("[ai:memory] 携带校验错误自动重试一次");
     usage.retried = true;
 
-    const retryContent = await requestMemories({
+    // repair prompt：把上一次的具体校验错误回传给模型，而不是原样重发
+    const retryResult = await requestMemories({
       client,
       model,
       signal: options?.signal,
       usage,
       messages: [
         ...messages,
-        { role: "assistant", content: content || "（空输出）" },
+        {
+          role: "assistant",
+          content: firstResult.content || "（空输出）",
+        },
         {
           role: "user",
           content: `上面的输出不能使用：${first.error}。请只输出修正后的完整 JSON，不要输出解释或 Markdown 代码块。`,
@@ -475,17 +525,18 @@ export async function extractMemories(
       ],
     });
 
-    const second = parseMemoryExtractResponse(retryContent);
+    const second = parseMemoryExtractResponse(retryResult.content);
 
     if (second.memories) {
       return dedupeExtracted(second.memories, input.existing);
     }
 
-    // 两次都失败才打印原始输出预览，便于排查且不刷屏
-    console.error(
-      `[ai:memory] 两次解析均失败（${second.error}），最后一次输出预览：`,
-      previewRaw(retryContent),
-    );
+    logParseFailure({
+      attempt: 2,
+      error: second.error,
+      finishReason: retryResult.finishReason,
+      raw: retryResult.content,
+    });
 
     throw new AiError(
       "记忆整理结果格式不对，已自动重试一次，请稍后再试",

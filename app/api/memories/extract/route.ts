@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getAiErrorMessage } from "@/lib/ai/deepseek";
-import { isAbortError } from "@/lib/ai/errors";
 import { extractMemories } from "@/lib/ai/memory";
 import { trackEvent } from "@/lib/analytics/events";
 import {
@@ -135,16 +134,11 @@ export async function POST(request: Request) {
         onUsage: (value) => {
           usage = value;
         },
-        signal: request.signal,
       },
     );
   } catch (error) {
-    // 客户端已断开：静默结束，不算失败
-    if (isAbortError(error, request.signal)) {
-      console.info("[memories:extract] 客户端已断开，已中止提取");
-      return NextResponse.json({ error: "请求已取消" }, { status: 499 });
-    }
-
+    // 不向模型或数据库透传 request.signal：客户端提前关闭页面时，
+    // Node.js 进程仍会把提取和入库跑完，避免白耗一次模型调用。
     console.error("[memories:extract:ai]", error);
     return NextResponse.json(
       { error: getAiErrorMessage(error) },

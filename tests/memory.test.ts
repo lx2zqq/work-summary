@@ -8,7 +8,6 @@ import {
   isMemoryExtractionStale,
   memorySimilarity,
   normalizeMemoryText,
-  resolveMemoryCopyAction,
   resolveMemoryExpiry,
   resolveMemoryStudent,
   selectMemoriesForPrompt,
@@ -239,48 +238,6 @@ describe("memorySimilarity", () => {
   });
 });
 
-describe("resolveMemoryCopyAction", () => {
-  it("记忆关闭时不触发", () => {
-    expect(
-      resolveMemoryCopyAction({
-        enabled: false,
-        extractedAt: null,
-        stale: true,
-      }),
-    ).toBe("none");
-  });
-
-  it("第一次复制触发首次记忆", () => {
-    expect(
-      resolveMemoryCopyAction({
-        enabled: true,
-        extractedAt: null,
-        stale: false,
-      }),
-    ).toBe("first");
-  });
-
-  it("正文有更新时触发刷新", () => {
-    expect(
-      resolveMemoryCopyAction({
-        enabled: true,
-        extractedAt: "2026-11-15T01:00:00.000Z",
-        stale: true,
-      }),
-    ).toBe("refresh");
-  });
-
-  it("正文没变化时不重复触发", () => {
-    expect(
-      resolveMemoryCopyAction({
-        enabled: true,
-        extractedAt: "2026-11-15T01:00:00.000Z",
-        stale: false,
-      }),
-    ).toBe("none");
-  });
-});
-
 describe("isMemoryExtractionStale", () => {
   it("从未提取过需要更新", () => {
     expect(
@@ -425,6 +382,39 @@ describe("parseMemoryExtractResponse", () => {
 
     expect(result.memories).toHaveLength(1);
     expect(result.memories?.[0].content).toBe("有效内容");
+  });
+
+  it("单条脏数据只跳过自身，不影响同批有效记忆", () => {
+    const result = parseMemoryExtractResponse(
+      JSON.stringify({
+        memories: [
+          null,
+          42,
+          {
+            scope: "general",
+            category: "工作流程",
+            content: "每周五汇总课时。",
+            importance: 2,
+          },
+        ],
+      }),
+    );
+
+    expect(result.memories).toHaveLength(1);
+    expect(result.memories?.[0].content).toBe("每周五汇总课时。");
+    expect(result.error).toBe("");
+  });
+
+  it("全部条目都不可用时返回错误，交给 repair prompt 重试", () => {
+    const result = parseMemoryExtractResponse(
+      JSON.stringify({
+        memories: [null, { scope: "student", studentName: "", content: "无归属" }],
+      }),
+    );
+
+    expect(result.memories).toBeNull();
+    expect(result.error).toContain("第 1 条");
+    expect(result.error).toContain("第 2 条");
   });
 
   it("解析 lifecycle 与 ttlDays，异常值安全兜底", () => {

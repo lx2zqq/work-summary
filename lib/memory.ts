@@ -50,24 +50,6 @@ export function formatMemoryImportance(importance: number): {
   };
 }
 
-export type MemoryCopyAction = "none" | "first" | "refresh";
-
-/**
- * 复制复盘时是否需要整理记忆：
- * - 从未提取过：首次记忆
- * - 正文在上次记忆后有更新：刷新记忆
- * - 其余情况不调用 AI
- */
-export function resolveMemoryCopyAction(input: {
-  enabled: boolean;
-  extractedAt: string | null;
-  stale: boolean;
-}): MemoryCopyAction {
-  if (!input.enabled) return "none";
-  if (!input.extractedAt) return "first";
-  return input.stale ? "refresh" : "none";
-}
-
 /**
  * 正文在最近一次记忆提取之后又保存过，就认为记忆需要更新。
  * 时间缺失或格式异常时按“需要更新”处理，避免漏记。

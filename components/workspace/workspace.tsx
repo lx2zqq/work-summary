@@ -27,10 +27,14 @@ import {
   rememberUsedMemories,
   subscribeUsedMemories,
 } from "@/lib/generation-store";
+import { isMemoryExtractionStale } from "@/lib/memory";
 import {
-  isMemoryExtractionStale,
-  resolveMemoryCopyAction,
-} from "@/lib/memory";
+  createMemoryExtractSignature,
+  runAutoMemoryExtract,
+  shouldKeepaliveMemoryExtract,
+  shouldTriggerMemoryAutoExtract,
+  type MemoryExtractState,
+} from "@/lib/memory-auto-extract";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { setSelectedDate } from "@/lib/selected-date";
 import { renderReview } from "@/lib/template";
@@ -63,6 +67,14 @@ import {
   QUESTION_LOADING_MESSAGES,
   type LoadingKind,
 } from "./workspace-shared";
+
+type MemoryExtractResponse = {
+  error?: string;
+  skipped?: boolean;
+  count?: number;
+  savedMemories?: SavedMemorySummary[];
+  extractedAt?: string;
+};
 
 type Props = {
   initialDate: string;
@@ -127,8 +139,6 @@ export function Workspace({
   const [newMemories, setNewMemories] = useState<
     SavedMemorySummary[] | null
   >(null);
-  // 每次提取结果变化时重建展示条，重置倒计时与收起状态
-  const [newMemoriesKey, setNewMemoriesKey] = useState(0);
   const [pendingMemories, setPendingMemories] = useState<Memory[]>([]);
   const [pendingMemoryBusyId, setPendingMemoryBusyId] = useState<
     string | null
@@ -158,6 +168,10 @@ export function Workspace({
     return {};
   });
   const isExtractingMemoriesRef = useRef(false);
+  // 记录本页已触发过自动提取的正文签名，避免同一内容重复请求
+  const autoExtractStateRef = useRef<MemoryExtractState>({
+    lastTriggeredSignature: null,
+  });
   const pendingMemoryLockRef = useRef(false);
   const dateRef = useRef(date);
   const mountedRef = useRef(false);
@@ -389,29 +403,27 @@ export function Workspace({
   });
 
   const extractAbortRef = useRef<AbortController | null>(null);
-  const memoryToastIdRef = useRef<string | number | null>(null);
 
   const extractMemory = useCallback(
     async (
       force: boolean,
-      options: { skipSave?: boolean; quiet?: boolean } = {},
-    ) => {
+      options: {
+        skipSave?: boolean;
+        quiet?: boolean;
+        /** 自动提取时不再补成功提示，交给顶部 Banner 展示结果 */
+        silentSuccess?: boolean;
+      } = {},
+    ): Promise<boolean> => {
       if (
         !initialSettings.enableMemory ||
         isExtractingMemoriesRef.current
       ) {
-        return;
+        return false;
       }
 
       const targetDate = date;
       isExtractingMemoriesRef.current = true;
       setIsExtractingMemories(true);
-
-      // 提取开始后旧的“复制后提取记忆”提示已无意义，直接收起
-      if (memoryToastIdRef.current) {
-        toast.dismiss(memoryToastIdRef.current);
-        memoryToastIdRef.current = null;
-      }
 
       // 切日或重复触发时中止旧提取
       extractAbortRef.current?.abort();
@@ -424,29 +436,33 @@ export function Workspace({
 
           if (!saved) {
             toast.error("保存失败，暂时不能提取记忆");
-            return;
+            return false;
           }
         }
 
+        const body = JSON.stringify({ date: targetDate, force });
         const response = await fetch("/api/memories/extract", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ date: targetDate, force }),
+          body,
+          // 页面秒关时让浏览器把请求发完；超过 60KB 回退普通 fetch
+          keepalive: shouldKeepaliveMemoryExtract(body),
           signal: controller.signal,
         });
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          skipped?: boolean;
-          count?: number;
-          savedMemories?: SavedMemorySummary[];
-          extractedAt?: string;
-        };
+        let data: MemoryExtractResponse;
+
+        try {
+          data = (await response.json()) as MemoryExtractResponse;
+        } catch {
+          // 页面卸载导致响应读不完时静默结束，服务端仍会完成入库
+          return false;
+        }
 
         if (!response.ok) {
           throw new Error(data.error || "提取记忆失败");
         }
 
-        if (data.skipped) return;
+        if (data.skipped) return true;
 
         if (dateRef.current === targetDate) {
           setMemoryExtractedAt(
@@ -457,12 +473,17 @@ export function Workspace({
             ? data.savedMemories
             : [];
 
-          if (savedMemories.length > 0) {
-            setNewMemories(savedMemories);
-            setNewMemoriesKey((key) => key + 1);
-          }
+          // 同一页面再次提取时直接替换内容，不堆叠多条 Banner；
+          // 本轮没有可展示的记忆时就收起旧 Banner。
+          setNewMemories(
+            savedMemories.length > 0 ? savedMemories : null,
+          );
 
           const count = data.count ?? 0;
+
+          if (options.silentSuccess) {
+            return true;
+          }
 
           if (count > 0) {
             toast.success(
@@ -474,13 +495,21 @@ export function Workspace({
             toast.info("今天没有新的记忆需要提取");
           }
         }
+
+        return true;
       } catch (error) {
-        if (controller.signal.aborted) return;
+        // 页面卸载或切日导致响应读取中断时静默忽略
+        if (controller.signal.aborted || pageUnloadingRef.current) {
+          return false;
+        }
+
         if (dateRef.current === targetDate) {
           toast.error(
             error instanceof Error ? error.message : "提取记忆失败",
           );
         }
+
+        return false;
       } finally {
         if (extractAbortRef.current === controller) {
           extractAbortRef.current = null;
@@ -492,26 +521,45 @@ export function Workspace({
     [date, initialSettings.enableMemory, saveNow, mountedRef],
   );
 
-  // Toast 里的操作按钮可能在 8 秒后、切日之后才被点击，
-  // 用 ref 读取最新的保存和提取实现，避免闭包指向旧日期。
-  const saveNowRef = useRef(saveNow);
+  // 后台自动提取始终读取最新实现，避免闭包指向旧日期
   const extractMemoryRef = useRef(extractMemory);
-
-  useEffect(() => {
-    saveNowRef.current = saveNow;
-  }, [saveNow]);
 
   useEffect(() => {
     extractMemoryRef.current = extractMemory;
   }, [extractMemory]);
 
-  // 卸载时中止在途的记忆提取请求
-  useEffect(() => {
-    return () => {
-      extractAbortRef.current?.abort();
-      extractAbortRef.current = null;
-    };
-  }, []);
+  const triggerAutoMemoryExtract = useCallback(
+    (text: string) => {
+      const signature = createMemoryExtractSignature(text);
+
+      if (
+        !shouldTriggerMemoryAutoExtract({
+          enabled: initialSettings.enableMemory,
+          extracting: isExtractingMemoriesRef.current,
+          signature,
+          lastTriggeredSignature:
+            autoExtractStateRef.current.lastTriggeredSignature,
+        })
+      ) {
+        return;
+      }
+
+      // 不 await：复制反馈已经给出，提取在后台完成
+      void runAutoMemoryExtract({
+        signature,
+        state: autoExtractStateRef.current,
+        extract: () =>
+          extractMemoryRef.current(false, {
+            quiet: true,
+            silentSuccess: true,
+          }),
+      });
+    },
+    [initialSettings.enableMemory],
+  );
+
+  // 不在这里 abort 提取请求：页面秒关时 keepalive 需要把请求发完，
+  // 服务端也不再透传 request.signal，会继续入库。
 
   const memoryStale = useMemo(() => {
     if (!memoryExtractedAt) return false;
@@ -715,11 +763,7 @@ export function Workspace({
       isExtractingMemoriesRef.current = false;
       setIsExtractingMemories(false);
       setNewMemories(null);
-
-      if (memoryToastIdRef.current) {
-        toast.dismiss(memoryToastIdRef.current);
-        memoryToastIdRef.current = null;
-      }
+      autoExtractStateRef.current.lastTriggeredSignature = null;
 
       // 先锁住编辑和生成，等保存及新日期加载完成再解锁
       setLoadingKind("date");
@@ -821,66 +865,25 @@ export function Workspace({
       ),
     });
 
-    // 提取进行中只提示复制结果，避免用户重复触发记忆整理
-    if (isExtractingMemoriesRef.current) {
-      toast.success("已复制，去钉钉粘贴吧");
-      return true;
-    }
-
-    // 复制只做纯文本；记忆提取改成显式操作，不再静默调模型
-    const memoryAction = resolveMemoryCopyAction({
-      enabled: initialSettings.enableMemory,
-      extractedAt: memoryExtractedAt,
-      stale: memoryStale,
-    });
-
-    if (memoryAction === "none") {
-      toast.success("已复制，去钉钉粘贴吧");
-      return true;
-    }
-
-    const toastId = toast.success("已复制，去钉钉粘贴吧", {
-      description:
-        memoryAction === "first"
-          ? "顺便提取今天的长期记忆？"
-          : "正文有更新，要同步长期记忆吗？",
-      duration: 8000,
-      action: {
-        label: memoryAction === "first" ? "提取记忆" : "更新记忆",
-        onClick: () => {
-          void (async () => {
-            // 主工具栏可能已经开始提取，这里再拦一次重复请求
-            if (isExtractingMemoriesRef.current) {
-              toast.info("正在提取记忆，请稍候");
-              return;
-            }
-
-            // 按钮可能在 8 秒后、甚至在切日之后才被点击，
-            // 这里读取最新实现，避免保存/提取到旧日期的数据
-            const saved = await saveNowRef.current({ silent: true });
-
-            if (!saved) {
-              toast.error("复盘保存失败，记忆还没提取");
-              return;
-            }
-
-            await extractMemoryRef.current(false, { skipSave: true });
-          })();
-        },
-      },
-    });
-    memoryToastIdRef.current = toastId;
+    // 先给出复制成功反馈，记忆提取放到后台，绝不阻塞剪贴板结果
+    toast.success("已复制，去钉钉粘贴吧");
+    triggerAutoMemoryExtract(finalText);
 
     return true;
-  }, [
-    questioning,
-    draft,
-    finalText,
-    date,
-    initialSettings.enableMemory,
-    memoryExtractedAt,
-    memoryStale,
-  ]);
+  }, [questioning, draft, finalText, date, triggerAutoMemoryExtract]);
+
+  const handleExtractMemory = useCallback(() => {
+    const signature = createMemoryExtractSignature(finalText);
+
+    void (async () => {
+      const okay = await extractMemory(true);
+
+      // 手动提取成功后记录签名，避免紧接着复制又触发一次自动提取
+      if (okay) {
+        autoExtractStateRef.current.lastTriggeredSignature = signature;
+      }
+    })();
+  }, [extractMemory, finalText]);
 
   const handleEditorSave = useCallback(
     (nextDraft: ReviewDraft) => {
@@ -907,7 +910,6 @@ export function Workspace({
     <div className="space-y-4">
       {newMemories && newMemories.length > 0 ? (
         <NewMemoriesBanner
-          key={newMemoriesKey}
           memories={newMemories}
           onClose={handleCloseNewMemories}
         />
@@ -1048,9 +1050,7 @@ export function Workspace({
                 sampleText={sampleText}
                 onCopy={handleCopy}
                 onEdit={() => setEditorOpen(true)}
-                onExtractMemory={() => {
-                  void extractMemory(true);
-                }}
+                onExtractMemory={handleExtractMemory}
               />
             )}
           </div>
