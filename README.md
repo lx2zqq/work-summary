@@ -50,13 +50,13 @@ flowchart TD
 
 ### 两阶段生成
 
-追问阶段只输出问题，不写正文：最多 3 轮、每轮 3 个问题。五个核心栏目（学情跟进、家校沟通、业绩跟踪、日常工作复盘、小橙Ai推进）为空时，本轮问题数没满就必须生成一个带「没有」选项的确认问题；用户确认后保持空数组。成稿阶段才合并流水账与问答，`richang` 恰好 1 条、不少于 25 字、推荐 30-70 字，另外 3 条模板话术只在渲染时追加，不写进 `sections`。
+追问阶段只输出问题，不写正文：最多 3 轮、每轮 3 个问题；追问草稿按日期与问题签名持久化到 `sessionStorage`，切页或刷新不丢进度。五个核心栏目（学情跟进、家校沟通、业绩跟踪、日常工作复盘、小橙Ai推进）为空时，本轮问题数没满就必须生成一个带「没有」选项的确认问题；用户确认后保持空数组。成稿阶段才合并流水账与问答，`richang` 恰好 1 条、不少于 25 字、推荐 30-70 字，另外 3 条模板话术只在渲染时追加，不写进 `sections`。
 
 这样避免半成品预览，也避免为最终会被替换的正文付费。改文风是独立模式，以当前草稿为唯一底稿，条目数必须一致。
 
 ### 工具循环
 
-学生名单、长期记忆、历史复盘默认不进 prompt，由模型按需调用 `search_students`、`search_memories`、`search_reviews`。循环最多 4 次模型调用：前 3 次允许 `tool_choice: auto`，最后一次强制 `none` 收尾；整体 30 秒预算，单次取 25 秒与剩余预算的较小值。相同参数的查询在一次生成内复用缓存，工具异常转成 `{"error": "..."}` 返回给模型，不打断整次生成。
+学生名单、长期记忆、历史复盘默认不进 prompt，由模型按需调用 `search_students`、`search_memories`、`search_reviews`；生成完成后可在工作台侧边抽屉查看本次实际命中的历史记忆。循环最多 4 次模型调用：前 3 次允许 `tool_choice: auto`，最后一次强制 `none` 收尾；整体 30 秒预算，单次取 25 秒与剩余预算的较小值。相同参数的查询在一次生成内复用缓存，工具异常转成 `{"error": "..."}` 返回给模型，不打断整次生成。
 
 模型不支持 tools（400/404 且提到 tools）时自动降级为全量预注入，`REVIEW_TOOLS_MODE=off` 可强制关闭。`deepseek-flash` 是思考模式，assistant 消息里的 `reasoning_content` 必须原样回传，否则下一轮直接 400。
 
@@ -66,7 +66,7 @@ flowchart TD
 
 ### 长期记忆
 
-第一次复制一份新正文时，会在复制成功后自动在后台提取记忆；同一份正文重复复制不会重复请求，正文修改或重新生成后会再次触发。未点复制时，仍可用预览区的「提取记忆」按钮手动触发。提取结果在页面顶部常驻展示，直到手动关闭。模型返回 `id` 和新的 `content`；同一件事即使措辞变化，也必须返回旧 `id` 更新，避免「已报名」和「已交费」并存。模型没按 `id` 返回时，用字符二元组 Dice 相似度（同学生、同分类，阈值 0.42）合并。
+第一次复制一份新正文时，会在复制成功后自动在后台提取记忆（基于 FNV-1a 内容签名去重，页面卸载前使用 `keepalive` 兜底）；同一份正文重复复制不会重复请求，正文修改或重新生成后会再次触发。未点复制时，仍可用预览区的「提取记忆」按钮手动触发。提取结果在页面顶部常驻展示，直到手动关闭。模型返回 `id` 和新的 `content`；同一件事即使措辞变化，也必须返回旧 `id` 更新，避免「已报名」和「已交费」并存。模型没按 `id` 返回时，用字符二元组 Dice 相似度（同学生、同分类，阈值 0.42）合并。
 
 提取时同时区分生命周期：学生特点、家长长期偏好、固定工作规范记为长期；本周待办、某次补课或临时安排记为阶段性，默认 7 天有效。阶段性记忆到期后进入 5 天待归档宽限期，复盘页顶部会提示，可保留为长期或立即归档；不操作则自动软归档，不再进入生成和追问上下文，记忆页可随时恢复。存量记忆默认按长期保留，`npm run memories:classify` 可以先 dry-run 查看分类建议。
 
@@ -120,7 +120,7 @@ npm run eval:ai   # 在线：真实模型生成 + 规则检查，可选 LLM judg
 | 模型 | DeepSeek OpenAI 兼容接口，默认 `deepseek-flash` |
 | 导出 | `exceljs` 填充 Excel 模板，保留宋体、边框和合并单元格 |
 | 语音 | Web Speech API + SiliconFlow SenseVoiceSmall |
-| 测试与部署 | Vitest、Playwright 验证脚本；腾讯云轻量服务器 + GitHub Actions + Supabase |
+| 测试与部署 | Vitest（35 个测试文件 / 410 条用例）、Playwright 验证脚本；腾讯云轻量服务器 + GitHub Actions CI/CD + Supabase |
 
 ```bash
 npm install
@@ -135,7 +135,7 @@ npm run dev
 
 生产环境部署在腾讯云轻量服务器：Node.js 常驻 + systemd，Nginx/Caddy 反向代理，Supabase 提供 Postgres。
 
-GitHub Actions 的 `Deploy production` 工作流在 `main` 的 CI 通过后自动触发，通过 SSH 执行 `scripts/deploy.sh`：拉取代码 → `npm ci` → `npm run db:migrate` → `npm run build` → 重启 systemd 服务 → 检查 `/login`。仓库 Secrets 需要配置 `SERVER_HOST`、`SERVER_USER`、`SERVER_SSH_KEY`、`SSH_KNOWN_HOSTS`；服务器环境变量按 `.env.example` 配置。HSTS 默认开启，如果由 Nginx/Caddy 统一添加，可设置 `DISABLE_HSTS=1` 关闭应用层重复头。
+`main` 分支每次推送都会先执行 GitHub Actions `CI`（`lint` → `typecheck` → 410 条 Vitest 单测 → 离线 `eval` → `build`），全部通过后由 `Deploy production` 工作流按对应提交 SHA 自动通过 SSH 执行 `scripts/deploy.sh`：拉取代码 → `npm ci` → `npm run db:migrate` → `npm run build` → 重启 systemd 服务 → 检查 `/login`。仓库 Secrets 需要配置 `SERVER_HOST`、`SERVER_USER`、`SERVER_SSH_KEY`、`SSH_KNOWN_HOSTS`；服务器环境变量按 `.env.example` 配置。HSTS 默认开启，如果由 Nginx/Caddy 统一添加，可设置 `DISABLE_HSTS=1` 关闭应用层重复头。
 
 <details>
 <summary>目录结构</summary>
@@ -150,7 +150,7 @@ eval/             评测数据集与基线
 drizzle/          迁移 SQL
 scripts/          迁移、评测、统计、UI 验证脚本
 templates/        周报 Excel 模板
-tests/            Vitest 单元测试
+tests/            Vitest 单元测试（35 个文件 / 410 条用例）
 docs/             架构、评测、部署、FAQ
 ```
 
