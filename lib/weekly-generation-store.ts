@@ -128,6 +128,39 @@ export function clearWeeklyGeneration(weekStart: string): void {
   emit();
 }
 
+/**
+ * 服务端保存的版本是否晚于本次发起时间。
+ * generatedAt 缺失或时间非法时不做恢复，避免旧内容覆盖当前编辑。
+ */
+export function isWeeklyReportGeneratedSince(
+  report: Pick<WeeklyReport, "generatedAt"> | null | undefined,
+  startedAt: number | null,
+): boolean {
+  if (!report?.generatedAt || startedAt === null) return false;
+
+  const generatedAt = Date.parse(report.generatedAt);
+  return Number.isFinite(generatedAt) && generatedAt > startedAt;
+}
+
+/**
+ * 回到前台时是否需要补查服务端结果：
+ * 当前周仍有生成任务在跑，或刚失败但结果可能已经落库。
+ */
+export function shouldCheckWeeklyGenerationRecovery(input: {
+  weekStart: string;
+  job: WeeklyGenerationJob | null;
+  failedWeekStart: string | null;
+}): boolean {
+  if (
+    input.job?.weekStart === input.weekStart &&
+    (input.job.status === "running" || input.job.status === "failed")
+  ) {
+    return true;
+  }
+
+  return input.failedWeekStart === input.weekStart;
+}
+
 export function resetWeeklyGenerationStore(): void {
   jobs.clear();
   promises.clear();

@@ -25,6 +25,7 @@ export type { AiErrorKind } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.deepseek.com";
 const DEFAULT_MODEL = "deepseek-flash";
+const DEFAULT_TIMEOUT_MS = 25_000;
 
 /** 整个生成请求的预算，路由 maxDuration 是 60 秒 */
 const TOTAL_BUDGET_MS = 50_000;
@@ -48,7 +49,7 @@ export function resolveToolsMode(): "auto" | "off" {
   return process.env.REVIEW_TOOLS_MODE?.trim() === "off" ? "off" : "auto";
 }
 
-export function createClient(): OpenAI {
+export function createClient(options: { timeout?: number } = {}): OpenAI {
   const apiKey = process.env.REVIEW_DEEPSEEK_API_KEY?.trim();
   if (!apiKey) {
     throw new AiError(
@@ -63,8 +64,9 @@ export function createClient(): OpenAI {
   return new OpenAI({
     apiKey,
     baseURL,
-    // 生成接口在 Vercel 上最多 60 秒；单次 25 秒，给重试和兜底留时间
-    timeout: 25_000,
+    // 日报生成默认 25 秒，给重试和兜底留时间；
+    // 周报等长任务可以显式传入更大的 timeout。
+    timeout: options.timeout ?? DEFAULT_TIMEOUT_MS,
     maxRetries: 0,
   });
 }

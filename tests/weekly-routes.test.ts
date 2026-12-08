@@ -33,7 +33,10 @@ vi.mock("@/lib/ai/weekly", () => ({
 import { AiError } from "@/lib/ai/deepseek";
 import { generateWeeklyReport } from "@/lib/ai/weekly";
 import { GET as getWeeklyReports } from "@/app/api/weekly-reports/route";
-import { POST as generateWeeklyReportRoute } from "@/app/api/weekly-reports/generate/route";
+import {
+  maxDuration as weeklyGenerateMaxDuration,
+  POST as generateWeeklyReportRoute,
+} from "@/app/api/weekly-reports/generate/route";
 import { PUT as putWeeklyReport } from "@/app/api/weekly-reports/[weekStart]/route";
 import { GET as exportWeeklyReport } from "@/app/api/weekly-reports/[weekStart]/export/route";
 import { POST as demoWeeklyExport } from "@/app/api/demo/weekly-export/route";
@@ -205,6 +208,10 @@ describe("GET /api/weekly-reports", () => {
 });
 
 describe("POST /api/weekly-reports/generate", () => {
+  it("周报路由允许 120 秒执行时间", () => {
+    expect(weeklyGenerateMaxDuration).toBe(120);
+  });
+
   it("生成周报并 upsert 到数据库", async () => {
     await seedStudent("林小满", "高一");
     await seedReview("2026-11-24");
@@ -237,9 +244,12 @@ describe("POST /api/weekly-reports/generate", () => {
 
     expect(vi.mocked(generateWeeklyReport)).toHaveBeenCalledTimes(1);
     const input = vi.mocked(generateWeeklyReport).mock.calls[0][0];
+    const options = vi.mocked(generateWeeklyReport).mock.calls[0][1];
     expect(input.activeStudentsByGrade).toBe("高一：1人\n合计：1人");
     expect(input.reviews).toHaveLength(1);
     expect(input.reviews[0].reviewDate).toBe("2026-11-24");
+    // 不向模型透传 request.signal，切后台断连时服务端仍能完成
+    expect(options).toBeUndefined();
   });
 
   it("支持自定义汇总区间并记录来源篇数", async () => {

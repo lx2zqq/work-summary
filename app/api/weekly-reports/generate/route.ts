@@ -4,7 +4,6 @@ import {
   getAiErrorMessage,
   isAiConfigured,
 } from "@/lib/ai/deepseek";
-import { isAbortError } from "@/lib/ai/errors";
 import { generateWeeklyReport } from "@/lib/ai/weekly";
 import {
   firstIssue,
@@ -23,7 +22,7 @@ import { checkAiRateLimit } from "@/lib/rate-limit";
 import { weeklyReportGenerateRequestSchema } from "@/lib/schema";
 import { summarizeActiveStudentsByGrade } from "@/lib/weekly-report";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(request: Request) {
   const unauthorized = await requireApiSession();
@@ -66,18 +65,17 @@ export async function POST(request: Request) {
     const computedActiveStudentsByGrade =
       summarizeActiveStudentsByGrade(students);
 
-    const content = await generateWeeklyReport(
-      {
-        weekStart: week.weekStart,
-        weekEnd: week.weekEnd,
-        sourceStartDate,
-        sourceEndDate,
-        reviews,
-        memories,
-        activeStudentsByGrade: computedActiveStudentsByGrade,
-      },
-      { signal: request.signal },
-    );
+    // 不透传 request.signal：浏览器最小化、手机切后台或锁屏断连时，
+    // 服务端仍应把生成和入库跑完，前端回到前台后再静默拉取结果。
+    const content = await generateWeeklyReport({
+      weekStart: week.weekStart,
+      weekEnd: week.weekEnd,
+      sourceStartDate,
+      sourceEndDate,
+      reviews,
+      memories,
+      activeStudentsByGrade: computedActiveStudentsByGrade,
+    });
 
     const report = await saveWeeklyReport({
       weekStart: week.weekStart,
@@ -90,11 +88,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ report });
   } catch (error) {
-    if (isAbortError(error, request.signal)) {
-      console.info("[weekly-reports:generate] 客户端已断开，已中止生成");
-      return jsonError("请求已取消", 499);
-    }
-
     if (error instanceof AiError) {
       console.error("[weekly-reports:generate:ai]", error);
       return jsonError(getAiErrorMessage(error), 502);

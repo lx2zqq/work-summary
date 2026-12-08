@@ -26,6 +26,8 @@ const MAX_RAW_INPUT_CHARS = 800;
 const MAX_REVIEW_BLOCK_CHARS = 3500;
 const MAX_MEMORIES = 100;
 const RAW_PREVIEW_CHARS = 600;
+/** 周报输入长且包含推理 token，90 秒超时避免首次生成被 25 秒掐断 */
+const WEEKLY_REQUEST_TIMEOUT_MS = 90_000;
 
 /** 兼容模型把英文 key 写成中文，或把字段换一种命名 */
 const ROOT_ALIASES = {
@@ -84,7 +86,7 @@ const OUTPUT_SCHEMA = `{
 }`;
 
 const WEEKLY_RULES = `你是教育培训机构学管师的周报整理助手。
-你会收到一周内的日报（最终稿、栏目草稿、原始流水账）、当前有效的长期记忆，以及程序统计好的在读学员年级人数。
+你会收到一周内的日报（优先使用最终稿；没有最终稿时才提供栏目草稿和原始流水账）、当前有效的长期记忆，以及程序统计好的在读学员年级人数。
 请把这些材料汇总成一份可以直接发给主管的周报。
 
 【最重要的约束】
@@ -185,26 +187,28 @@ function formatDraft(draft: ReviewDraft): string {
   return truncateChars(lines.join("\n"), MAX_DRAFT_TEXT_CHARS);
 }
 
-function formatReview(review: WeeklySourceReview): string {
+export function formatReview(review: WeeklySourceReview): string {
   const finalText = review.finalText.trim();
-  const draftText = formatDraft(review.draft);
-  const rawInput = review.rawInput.trim();
+  const parts = [`【${review.reviewDate}】`];
 
-  return truncateChars(
-    [
-      `【${review.reviewDate}】`,
-      `最终稿：\n${
-        finalText
-          ? truncateChars(finalText, MAX_FINAL_TEXT_CHARS)
-          : "（无）"
-      }`,
-      `栏目草稿：\n${draftText || "（无）"}`,
+  if (finalText) {
+    // 有最终稿时不再重复附带栏目草稿和流水账，显著压缩 prompt
+    parts.push(
+      `最终稿：\n${truncateChars(finalText, MAX_FINAL_TEXT_CHARS)}`,
+    );
+  } else {
+    const draftText = formatDraft(review.draft);
+    const rawInput = review.rawInput.trim();
+
+    parts.push(`栏目草稿：\n${draftText || "（无）"}`);
+    parts.push(
       `原始流水账：\n${
         rawInput ? truncateChars(rawInput, MAX_RAW_INPUT_CHARS) : "（无）"
       }`,
-    ].join("\n"),
-    MAX_REVIEW_BLOCK_CHARS,
-  );
+    );
+  }
+
+  return truncateChars(parts.join("\n"), MAX_REVIEW_BLOCK_CHARS);
 }
 
 function formatMemories(memories: MemoryPromptItem[]): string {
@@ -432,6 +436,14 @@ type WeeklyRequestResult = {
   completionTokens: number;
 };
 
+/** OpenAI SDK 把连接超时包装成 APIConnectionTimeoutError */
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "APIConnectionTimeoutError") return true;
+
+  return /timed out|timeout/i.test(error.message);
+}
+
 async function requestWeekly(input: {
   client: OpenAI;
   model: string;
@@ -460,6 +472,11 @@ async function requestWeekly(input: {
 
     // 原始 SDK 错误只写服务端日志
     console.error("[ai:weekly] 请求失败", error);
+
+    if (isTimeoutError(error)) {
+      throw new AiError("周报生成超时，请稍后重试", "timeout");
+    }
+
     throw new AiError("周报生成服务暂时不可用，请稍后重试", "request");
   }
 
@@ -518,7 +535,9 @@ export async function generateWeeklyReport(
     onUsage?: (usage: AiUsage) => void;
   },
 ): Promise<WeeklyReportContent> {
-  const client = options?.client ?? createClient();
+  const client =
+    options?.client ??
+    createClient({ timeout: WEEKLY_REQUEST_TIMEOUT_MS });
   const model = getAiModelName();
   const usage: AiUsage = {
     promptTokens: 0,

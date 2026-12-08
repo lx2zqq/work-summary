@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type OpenAI from "openai";
+import { createClient } from "@/lib/ai/deepseek";
 import {
+  formatReview,
   generateWeeklyReport,
   parseWeeklyReportResponse,
   type WeeklyGenerationInput,
@@ -225,6 +227,54 @@ describe("parseWeeklyReportResponse", () => {
   });
 });
 
+describe("formatReview", () => {
+  function reviewWithDraft() {
+    const draft = emptyDraft();
+    draft.sections.xueqing = ["栏目草稿内容"];
+
+    return {
+      reviewDate: "2026-11-24",
+      finalText: "最终稿内容",
+      draft,
+      rawInput: "原始流水账内容",
+    };
+  }
+
+  it("有最终稿时只拼接最终稿，不重复草稿和流水账", () => {
+    const text = formatReview(reviewWithDraft());
+
+    expect(text).toContain("【2026-11-24】");
+    expect(text).toContain("最终稿：\n最终稿内容");
+    expect(text).not.toContain("栏目草稿");
+    expect(text).not.toContain("栏目草稿内容");
+    expect(text).not.toContain("原始流水账");
+  });
+
+  it("没有最终稿时回退到栏目草稿和原始流水账", () => {
+    const text = formatReview({
+      ...reviewWithDraft(),
+      finalText: "   ",
+    });
+
+    expect(text).toContain("栏目草稿：\n学情跟进：栏目草稿内容");
+    expect(text).toContain("原始流水账：\n原始流水账内容");
+    expect(text).not.toContain("最终稿：");
+  });
+});
+
+describe("createClient timeout", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("默认 25 秒，并允许周报等长任务自定义超时", () => {
+    vi.stubEnv("REVIEW_DEEPSEEK_API_KEY", "test-key");
+
+    expect(createClient().timeout).toBe(25_000);
+    expect(createClient({ timeout: 90_000 }).timeout).toBe(90_000);
+  });
+});
+
 describe("generateWeeklyReport 重试", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -281,6 +331,26 @@ describe("generateWeeklyReport 重试", () => {
     const request = JSON.stringify(create.mock.calls[0][0]);
     expect(request).toContain("高一：1人");
     expect(request).toContain("林小满妈妈微信沟通");
+  });
+
+  it("连接超时转换为可读的 timeout 错误", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const timeoutError = new Error("Request timed out.");
+    timeoutError.name = "APIConnectionTimeoutError";
+    const create = vi.fn().mockRejectedValueOnce(timeoutError);
+    const client = {
+      chat: { completions: { create } },
+    } as unknown as OpenAI;
+
+    await expect(
+      generateWeeklyReport(INPUT, { client }),
+    ).rejects.toMatchObject({
+      name: "AiError",
+      kind: "timeout",
+      message: "周报生成超时，请稍后重试",
+    });
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("两次都解析失败时抛 output 错误", async () => {

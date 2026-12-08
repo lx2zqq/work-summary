@@ -3,9 +3,12 @@ import {
   clearWeeklyGeneration,
   getWeeklyGenerationJob,
   getWeeklyGenerationStatus,
+  isWeeklyReportGeneratedSince,
   resetWeeklyGenerationStore,
+  shouldCheckWeeklyGenerationRecovery,
   startWeeklyGeneration,
   subscribeWeeklyGeneration,
+  type WeeklyGenerationJob,
 } from "@/lib/weekly-generation-store";
 import type { WeeklyReport } from "@/lib/types";
 
@@ -146,5 +149,81 @@ describe("weekly-generation-store", () => {
 
     expect(firstRequest).toHaveBeenCalledTimes(1);
     expect(secondRequest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("周报生成恢复判断", () => {
+  it("只有服务端生成时间晚于发起时间才恢复", () => {
+    const report = buildReport();
+    const generatedAt = Date.parse(report.generatedAt ?? "");
+
+    expect(
+      isWeeklyReportGeneratedSince(report, generatedAt - 1),
+    ).toBe(true);
+    expect(
+      isWeeklyReportGeneratedSince(report, generatedAt),
+    ).toBe(false);
+    expect(
+      isWeeklyReportGeneratedSince(report, generatedAt + 1),
+    ).toBe(false);
+    expect(isWeeklyReportGeneratedSince(null, generatedAt)).toBe(false);
+    expect(
+      isWeeklyReportGeneratedSince({ generatedAt: null }, generatedAt),
+    ).toBe(false);
+    expect(isWeeklyReportGeneratedSince(report, null)).toBe(false);
+  });
+
+  it("当前周在跑或刚失败时需要补查", () => {
+    const running: WeeklyGenerationJob = {
+      weekStart: WEEK,
+      status: "running",
+      startedAt: 1,
+    };
+    const failed: WeeklyGenerationJob = {
+      ...running,
+      status: "failed",
+      error: "网络中断",
+    };
+    const succeeded: WeeklyGenerationJob = {
+      ...running,
+      status: "succeeded",
+      report: buildReport(),
+    };
+
+    expect(
+      shouldCheckWeeklyGenerationRecovery({
+        weekStart: WEEK,
+        job: running,
+        failedWeekStart: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCheckWeeklyGenerationRecovery({
+        weekStart: WEEK,
+        job: failed,
+        failedWeekStart: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCheckWeeklyGenerationRecovery({
+        weekStart: WEEK,
+        job: null,
+        failedWeekStart: WEEK,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCheckWeeklyGenerationRecovery({
+        weekStart: WEEK,
+        job: succeeded,
+        failedWeekStart: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCheckWeeklyGenerationRecovery({
+        weekStart: "2026-11-30",
+        job: running,
+        failedWeekStart: null,
+      }),
+    ).toBe(false);
   });
 });

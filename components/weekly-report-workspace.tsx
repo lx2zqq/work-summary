@@ -58,6 +58,8 @@ import {
   clearWeeklyGeneration,
   getWeeklyGenerationJob,
   getWeeklyGenerationServerSnapshot,
+  isWeeklyReportGeneratedSince,
+  shouldCheckWeeklyGenerationRecovery,
   startWeeklyGeneration,
   subscribeWeeklyGeneration,
 } from "@/lib/weekly-generation-store";
@@ -261,6 +263,18 @@ export function WeeklyReportWorkspace({
   );
   const requestIdRef = useRef(0);
   const demoReportsRef = useRef<WeeklyReport[]>(initialDemoReports);
+  // 生成发起时间用于判断服务端落库的版本是否属于本轮
+  const generationStartedAtRef = useRef<number | null>(null);
+  const generationFailedRef = useRef<{
+    weekStart: string;
+    startedAt: number;
+  } | null>(null);
+  const recoveringReportRef = useRef(false);
+  const weekStartRef = useRef(weekStart);
+  // 已经采用过的 generatedAt，避免恢复轮询和原请求重复提示
+  const appliedGeneratedAtRef = useRef<string | null>(
+    initialData?.report?.generatedAt ?? null,
+  );
 
   const weekEnd = useMemo(
     () => getWeekRange(weekStart).weekEnd,
@@ -313,6 +327,83 @@ export function WeeklyReportWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    weekStartRef.current = weekStart;
+  }, [weekStart]);
+
+  /**
+   * 页面切后台或网络中断后，原 POST 可能已经断开，
+   * 但服务端仍会完成生成并落库。回到前台时静默补查一次，
+   * 只有服务端版本晚于本次发起时间才采用，避免旧数据覆盖编辑。
+   */
+  const recoverGeneratedReport = useCallback(
+    async (
+      targetWeekStart: string,
+      startedAt: number | null,
+    ): Promise<boolean> => {
+      if (isDemo || startedAt === null || recoveringReportRef.current) {
+        return false;
+      }
+      if (weekStartRef.current !== targetWeekStart) return false;
+
+      recoveringReportRef.current = true;
+
+      try {
+        const params = new URLSearchParams({
+          weekStart: targetWeekStart,
+        });
+        const response = await fetch(
+          `/api/weekly-reports?${params.toString()}`,
+        );
+        const payload = (await response.json().catch(() => ({}))) as
+          | (WeeklyReportLoadResult & { error?: string })
+          | { error?: string };
+
+        if (
+          !response.ok ||
+          !mountedRef.current ||
+          weekStartRef.current !== targetWeekStart
+        ) {
+          return false;
+        }
+
+        const recovered =
+          "report" in payload ? (payload.report ?? null) : null;
+
+        if (!isWeeklyReportGeneratedSince(recovered, startedAt) || !recovered) {
+          return false;
+        }
+
+        // 原请求可能已经先一步返回并写入同一份结果，这里不再重复提示
+        const alreadyApplied =
+          appliedGeneratedAtRef.current === recovered.generatedAt;
+
+        setReport(recovered);
+        setContent(recovered.content);
+        setStatus(recovered.status);
+        setManualEdited(false);
+        clearDirty();
+        setLoadError("");
+        loadedWeekRef.current = recovered.weekStart;
+        appliedGeneratedAtRef.current = recovered.generatedAt;
+        generationStartedAtRef.current = null;
+        generationFailedRef.current = null;
+        generatingRef.current = false;
+        setIsGenerating(false);
+        clearWeeklyGeneration(targetWeekStart);
+
+        if (!alreadyApplied) toast.success("周报已生成并保存");
+        return true;
+      } catch {
+        // 恢复只是兜底，网络仍不可用时保持现状
+        return false;
+      } finally {
+        recoveringReportRef.current = false;
+      }
+    },
+    [isDemo, clearDirty],
+  );
+
   // 有未保存修改时，刷新/关闭页面前让浏览器弹出确认
   useEffect(() => {
     if (!dirty) return;
@@ -352,6 +443,10 @@ export function WeeklyReportWorkspace({
             );
           }
 
+          // 恢复逻辑已经采用过同一份结果时不再重复提示
+          const alreadyApplied =
+            appliedGeneratedAtRef.current === generated.generatedAt;
+
           setReport(generated);
           setContent(generated.content);
           setStatus(generated.status);
@@ -359,11 +454,17 @@ export function WeeklyReportWorkspace({
           clearDirty();
           setLoadError("");
           loadedWeekRef.current = generated.weekStart;
-          toast.success(
-            isDemo ? "演示周报已生成" : "周报已生成并保存",
-          );
+          appliedGeneratedAtRef.current = generated.generatedAt;
+
+          if (!alreadyApplied) {
+            toast.success(
+              isDemo ? "演示周报已生成" : "周报已生成并保存",
+            );
+          }
         }
 
+        generationStartedAtRef.current = null;
+        generationFailedRef.current = null;
         clearWeeklyGeneration(job.weekStart);
         generatingRef.current = false;
         setIsGenerating(false);
@@ -373,6 +474,18 @@ export function WeeklyReportWorkspace({
       if (job.status === "failed") {
         if (job.weekStart === weekStart) {
           toast.error(job.error || "生成周报失败");
+
+          // 浏览器断连或切后台时服务端可能已经生成完成，静默补查一次
+          const startedAt =
+            generationStartedAtRef.current ?? job.startedAt;
+
+          generationStartedAtRef.current = null;
+          generationFailedRef.current = {
+            weekStart: job.weekStart,
+            startedAt,
+          };
+
+          void recoverGeneratedReport(job.weekStart, startedAt);
         }
 
         clearWeeklyGeneration(job.weekStart);
@@ -389,7 +502,40 @@ export function WeeklyReportWorkspace({
       cancelled = true;
       unsubscribe();
     };
-  }, [weekStart, isDemo, clearDirty]);
+  }, [weekStart, isDemo, clearDirty, recoverGeneratedReport]);
+
+  // 切后台/锁屏可能掐断 fetch，回到前台时补查服务端是否已生成
+  useEffect(() => {
+    if (isDemo) return;
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+
+      const job = getWeeklyGenerationJob(weekStart);
+      const failed = generationFailedRef.current;
+
+      if (
+        !shouldCheckWeeklyGenerationRecovery({
+          weekStart,
+          job,
+          failedWeekStart: failed?.weekStart ?? null,
+        })
+      ) {
+        return;
+      }
+
+      const startedAt =
+        job?.status === "running"
+          ? generationStartedAtRef.current ?? job.startedAt
+          : failed?.startedAt ?? generationStartedAtRef.current;
+
+      void recoverGeneratedReport(weekStart, startedAt);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibility);
+  }, [weekStart, isDemo, recoverGeneratedReport]);
 
   function updateSummary(field: "miantan" | "weixin", value: string) {
     setContent((current) => ({
@@ -535,6 +681,7 @@ export function WeeklyReportWorkspace({
       setReport(data.report);
       setStatus(data.report?.status ?? "draft");
       setContent(nextContent);
+      appliedGeneratedAtRef.current = data.report?.generatedAt ?? null;
       clearDirty();
       setManualEdited(
         Boolean(
@@ -637,6 +784,7 @@ export function WeeklyReportWorkspace({
       setReport(nextReport);
       setContent(nextReport.content);
       setStatus(nextReport.status);
+      appliedGeneratedAtRef.current = nextReport.generatedAt;
       clearDirty();
       if (!options.silent) toast.success("周报已保存");
       return true;
@@ -675,6 +823,8 @@ export function WeeklyReportWorkspace({
     if (generatingRef.current || generationRunning) return;
 
     generatingRef.current = true;
+    generationStartedAtRef.current = Date.now();
+    generationFailedRef.current = null;
     setConfirmOpen(false);
     setIsGenerating(true);
     setLoadError("");
