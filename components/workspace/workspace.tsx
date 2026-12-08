@@ -38,7 +38,10 @@ import {
 } from "@/lib/memory-auto-extract";
 import {
   beginMemoryExtraction,
+  clearMemoryExtractionResult,
+  completeMemoryExtraction,
   finishMemoryExtraction,
+  getMemoryExtractionResult,
   getMemoryExtractionServerSnapshot,
   isMemoryExtracting,
   subscribeMemoryExtraction,
@@ -216,6 +219,45 @@ export function Workspace({
       window.removeEventListener("beforeunload", markUnloading);
     };
   }, []);
+
+  // 提取可能在其他路由期间完成；挂载时和 store 更新时都消费一次结果，
+  // 统一恢复提取时间、新记忆 Banner 和手动提取的 toast。
+  useEffect(() => {
+    const consume = () => {
+      if (dateRef.current !== date) return;
+
+      const result = getMemoryExtractionResult(date);
+      if (!result) return;
+
+      clearMemoryExtractionResult(date);
+
+      if (result.extractedAt) {
+        setMemoryExtractedAt(result.extractedAt);
+      }
+
+      // skipped 只同步提取时间，不用空结果覆盖已有的新记忆 Banner
+      if (result.skipped) return;
+
+      setNewMemories(
+        result.savedMemories.length > 0 ? result.savedMemories : null,
+      );
+
+      if (result.silentSuccess) return;
+
+      if (result.count > 0) {
+        toast.success(
+          result.quiet
+            ? `已更新 ${result.count} 条长期记忆`
+            : `已提取 ${result.count} 条长期记忆`,
+        );
+      } else if (!result.quiet) {
+        toast.info("今天没有新的记忆需要提取");
+      }
+    };
+
+    queueMicrotask(consume);
+    return subscribeMemoryExtraction(consume);
+  }, [date]);
 
   // 进入复盘页时拉取待归档记忆；读取失败不影响写作，静默处理
   useEffect(() => {
@@ -415,6 +457,10 @@ export function Workspace({
   });
 
   const extractAbortRef = useRef<AbortController | null>(null);
+  const extractTokenRef = useRef<{
+    date: string;
+    token: string;
+  } | null>(null);
 
   const extractMemory = useCallback(
     async (
@@ -429,8 +475,10 @@ export function Workspace({
       if (!initialSettings.enableMemory) return false;
 
       const targetDate = date;
+      const token = beginMemoryExtraction(targetDate);
 
-      if (!beginMemoryExtraction(targetDate)) return false;
+      if (!token) return false;
+      extractTokenRef.current = { date: targetDate, token };
 
       // 切日或重复触发时中止旧提取
       extractAbortRef.current?.abort();
@@ -474,45 +522,22 @@ export function Workspace({
           throw new Error(data.error || "提取记忆失败");
         }
 
-        if (data.skipped) {
-          // 服务端判定正文未变化时仍回传上次提取时间，前端据此对齐状态
-          if (data.extractedAt && dateRef.current === targetDate) {
-            setMemoryExtractedAt(data.extractedAt);
-          }
-          return true;
-        }
+        const savedMemories = Array.isArray(data.savedMemories)
+          ? data.savedMemories
+          : [];
 
-        if (dateRef.current === targetDate) {
-          setMemoryExtractedAt(
-            data.extractedAt ?? new Date().toISOString(),
-          );
-
-          const savedMemories = Array.isArray(data.savedMemories)
-            ? data.savedMemories
-            : [];
-
-          // 同一页面再次提取时直接替换内容，不堆叠多条 Banner；
-          // 本轮没有可展示的记忆时就收起旧 Banner。
-          setNewMemories(
-            savedMemories.length > 0 ? savedMemories : null,
-          );
-
-          const count = data.count ?? 0;
-
-          if (options.silentSuccess) {
-            return true;
-          }
-
-          if (count > 0) {
-            toast.success(
-              options.quiet
-                ? `已更新 ${count} 条长期记忆`
-                : `已提取 ${count} 条长期记忆`,
-            );
-          } else if (!options.quiet) {
-            toast.info("今天没有新的记忆需要提取");
-          }
-        }
+        // 结果写入 store，由当前挂载（或其他路由返回后挂载）的 Workspace
+        // 统一更新提取时间、Banner 和 toast。
+        completeMemoryExtraction(targetDate, token, {
+          extractedAt:
+            data.extractedAt ??
+            (data.skipped ? null : new Date().toISOString()),
+          savedMemories,
+          count: data.count ?? 0,
+          skipped: Boolean(data.skipped),
+          quiet: Boolean(options.quiet),
+          silentSuccess: Boolean(options.silentSuccess),
+        });
 
         return true;
       } catch (error) {
@@ -529,11 +554,17 @@ export function Workspace({
 
         return false;
       } finally {
-        // 每个日期独立解锁；已被新请求替换时也不影响新请求
         if (extractAbortRef.current === controller) {
           extractAbortRef.current = null;
         }
-        finishMemoryExtraction(targetDate);
+
+        const active = extractTokenRef.current;
+        if (active?.date === targetDate && active.token === token) {
+          extractTokenRef.current = null;
+        }
+
+        // 只释放本次 token；快速切日 A→B→A 时不会误释放新任务的锁
+        finishMemoryExtraction(targetDate, token);
       }
     },
     [
@@ -782,10 +813,16 @@ export function Workspace({
         rawInput.trim().length > 0 || hasDraftContent(draft);
 
       // 切日后旧的记忆提取和提示都失效，先清理掉；
-      // 原日期的提取锁在这里显式释放，旧请求 finally 会幂等地再释放一次。
+      // 只释放本组件当前任务的 token，旧请求 finally 会幂等地再尝试一次。
       extractAbortRef.current?.abort();
       extractAbortRef.current = null;
-      finishMemoryExtraction(previousDate);
+
+      const activeExtract = extractTokenRef.current;
+      if (activeExtract?.date === previousDate) {
+        finishMemoryExtraction(activeExtract.date, activeExtract.token);
+        extractTokenRef.current = null;
+      }
+
       setNewMemories(null);
       autoExtractStateRef.current.lastTriggeredSignature = null;
 
