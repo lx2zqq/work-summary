@@ -33,6 +33,18 @@ export function shouldTriggerMemoryAutoExtract(input: {
 }
 
 /**
+ * 提取前是否需要补保存。
+ * 内容没改且已有保存记录时直接跳过，避免刷新 reviews.updated_at
+ * 后让服务端的记忆提取去重判断失效。
+ */
+export function shouldSaveBeforeMemoryExtract(input: {
+  dirty: boolean;
+  savedAt: string | null;
+}): boolean {
+  return input.dirty || !input.savedAt;
+}
+
+/**
  * body 按 UTF-8 字节数计算；中文按 3 字节算，
  * 超过 60KB 时回退普通 fetch，避免 keepalive 请求被浏览器丢弃。
  */

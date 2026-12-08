@@ -242,6 +242,7 @@ export function DemoWorkspace() {
                 memoryExtractedAt={null}
                 memoryStale={false}
                 extractingMemory={false}
+                isToday
                 sampleText={sampleText}
                 onCopy={handleCopy}
                 onEdit={() => setEditorOpen(true)}

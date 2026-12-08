@@ -32,9 +32,17 @@ import {
   createMemoryExtractSignature,
   runAutoMemoryExtract,
   shouldKeepaliveMemoryExtract,
+  shouldSaveBeforeMemoryExtract,
   shouldTriggerMemoryAutoExtract,
   type MemoryExtractState,
 } from "@/lib/memory-auto-extract";
+import {
+  beginMemoryExtraction,
+  finishMemoryExtraction,
+  getMemoryExtractionServerSnapshot,
+  isMemoryExtracting,
+  subscribeMemoryExtraction,
+} from "@/lib/memory-extract-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { setSelectedDate } from "@/lib/selected-date";
 import { renderReview } from "@/lib/template";
@@ -135,7 +143,6 @@ export function Workspace({
   const [memoryExtractedAt, setMemoryExtractedAt] = useState<
     string | null
   >(initialReview?.memoryExtractedAt ?? null);
-  const [isExtractingMemories, setIsExtractingMemories] = useState(false);
   const [newMemories, setNewMemories] = useState<
     SavedMemorySummary[] | null
   >(null);
@@ -148,6 +155,12 @@ export function Workspace({
     subscribeUsedMemories,
     () => getUsedMemories(date),
     getUsedMemoriesServerSnapshot,
+  );
+  // 提取锁放在模块级 store，切到其他路由再回来时按钮仍保持禁用
+  const extractingMemory = useSyncExternalStore(
+    subscribeMemoryExtraction,
+    () => isMemoryExtracting(date),
+    getMemoryExtractionServerSnapshot,
   );
   const setUsedMemories = useCallback(
     (memories: MemoryPromptItem[]) => {
@@ -167,7 +180,6 @@ export function Workspace({
 
     return {};
   });
-  const isExtractingMemoriesRef = useRef(false);
   // 记录本页已触发过自动提取的正文签名，避免同一内容重复请求
   const autoExtractStateRef = useRef<MemoryExtractState>({
     lastTriggeredSignature: null,
@@ -414,16 +426,11 @@ export function Workspace({
         silentSuccess?: boolean;
       } = {},
     ): Promise<boolean> => {
-      if (
-        !initialSettings.enableMemory ||
-        isExtractingMemoriesRef.current
-      ) {
-        return false;
-      }
+      if (!initialSettings.enableMemory) return false;
 
       const targetDate = date;
-      isExtractingMemoriesRef.current = true;
-      setIsExtractingMemories(true);
+
+      if (!beginMemoryExtraction(targetDate)) return false;
 
       // 切日或重复触发时中止旧提取
       extractAbortRef.current?.abort();
@@ -431,7 +438,12 @@ export function Workspace({
       extractAbortRef.current = controller;
 
       try {
-        if (!options.skipSave) {
+        // 内容未改动且已有保存记录时不再补保存，
+        // 否则会刷新 reviews.updated_at，击穿服务端的提取去重。
+        if (
+          !options.skipSave &&
+          shouldSaveBeforeMemoryExtract({ dirty, savedAt })
+        ) {
           const saved = await saveNow({ silent: true });
 
           if (!saved) {
@@ -462,7 +474,13 @@ export function Workspace({
           throw new Error(data.error || "提取记忆失败");
         }
 
-        if (data.skipped) return true;
+        if (data.skipped) {
+          // 服务端判定正文未变化时仍回传上次提取时间，前端据此对齐状态
+          if (data.extractedAt && dateRef.current === targetDate) {
+            setMemoryExtractedAt(data.extractedAt);
+          }
+          return true;
+        }
 
         if (dateRef.current === targetDate) {
           setMemoryExtractedAt(
@@ -511,14 +529,20 @@ export function Workspace({
 
         return false;
       } finally {
+        // 每个日期独立解锁；已被新请求替换时也不影响新请求
         if (extractAbortRef.current === controller) {
           extractAbortRef.current = null;
-          isExtractingMemoriesRef.current = false;
-          if (mountedRef.current) setIsExtractingMemories(false);
         }
+        finishMemoryExtraction(targetDate);
       }
     },
-    [date, initialSettings.enableMemory, saveNow, mountedRef],
+    [
+      date,
+      dirty,
+      savedAt,
+      initialSettings.enableMemory,
+      saveNow,
+    ],
   );
 
   // 后台自动提取始终读取最新实现，避免闭包指向旧日期
@@ -535,7 +559,7 @@ export function Workspace({
       if (
         !shouldTriggerMemoryAutoExtract({
           enabled: initialSettings.enableMemory,
-          extracting: isExtractingMemoriesRef.current,
+          extracting: isMemoryExtracting(date),
           signature,
           lastTriggeredSignature:
             autoExtractStateRef.current.lastTriggeredSignature,
@@ -555,7 +579,7 @@ export function Workspace({
           }),
       });
     },
-    [initialSettings.enableMemory],
+    [initialSettings.enableMemory, date],
   );
 
   // 不在这里 abort 提取请求：页面秒关时 keepalive 需要把请求发完，
@@ -757,11 +781,11 @@ export function Workspace({
       const hasSomething =
         rawInput.trim().length > 0 || hasDraftContent(draft);
 
-      // 切日后旧的记忆提取和提示都失效，先清理掉
+      // 切日后旧的记忆提取和提示都失效，先清理掉；
+      // 原日期的提取锁在这里显式释放，旧请求 finally 会幂等地再释放一次。
       extractAbortRef.current?.abort();
       extractAbortRef.current = null;
-      isExtractingMemoriesRef.current = false;
-      setIsExtractingMemories(false);
+      finishMemoryExtraction(previousDate);
       setNewMemories(null);
       autoExtractStateRef.current.lastTriggeredSignature = null;
 
@@ -1046,7 +1070,8 @@ export function Workspace({
                 memoryEnabled={initialSettings.enableMemory}
                 memoryExtractedAt={memoryExtractedAt}
                 memoryStale={memoryStale}
-                extractingMemory={isExtractingMemories}
+                extractingMemory={extractingMemory}
+                isToday={date === todayISO()}
                 sampleText={sampleText}
                 onCopy={handleCopy}
                 onEdit={() => setEditorOpen(true)}

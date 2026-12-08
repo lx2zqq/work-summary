@@ -3,6 +3,7 @@ import {
   createMemoryExtractSignature,
   runAutoMemoryExtract,
   shouldKeepaliveMemoryExtract,
+  shouldSaveBeforeMemoryExtract,
   shouldTriggerMemoryAutoExtract,
   type MemoryExtractState,
 } from "@/lib/memory-auto-extract";
@@ -60,6 +61,32 @@ describe("shouldTriggerMemoryAutoExtract", () => {
     expect(
       shouldTriggerMemoryAutoExtract({ ...base, extracting: true }),
     ).toBe(false);
+  });
+});
+
+describe("shouldSaveBeforeMemoryExtract", () => {
+  it("内容没改且已有保存记录时不重复保存", () => {
+    expect(
+      shouldSaveBeforeMemoryExtract({
+        dirty: false,
+        savedAt: "2026-12-08T06:00:00.000Z",
+      }),
+    ).toBe(false);
+  });
+
+  it("内容有改动时先保存", () => {
+    expect(
+      shouldSaveBeforeMemoryExtract({
+        dirty: true,
+        savedAt: "2026-12-08T06:00:00.000Z",
+      }),
+    ).toBe(true);
+  });
+
+  it("从未保存过时先保存", () => {
+    expect(
+      shouldSaveBeforeMemoryExtract({ dirty: false, savedAt: null }),
+    ).toBe(true);
   });
 });
 

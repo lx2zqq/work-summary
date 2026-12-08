@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { MemoryPromptItem } from "@/lib/types";
-import { formatSavedAt } from "@/lib/utils";
+import { cn, formatSavedAt } from "@/lib/utils";
 import { UsedMemoriesDrawer } from "./used-memories-drawer";
 
 /** 没有正文时的干净空状态，可以切换查看示例 */
@@ -63,6 +63,8 @@ type Props = {
   memoryExtractedAt: string | null;
   memoryStale: boolean;
   extractingMemory: boolean;
+  /** 当前复盘日期是否为今天，用于提取状态文案 */
+  isToday: boolean;
   /** 空状态里「查看示例」用的渲染结果 */
   sampleText: string;
   /** 返回 false 表示复制失败，按钮不显示「已复制」 */
@@ -84,6 +86,7 @@ export function DraftCard({
   memoryExtractedAt,
   memoryStale,
   extractingMemory,
+  isToday,
   sampleText,
   onCopy,
   onEdit,
@@ -117,6 +120,17 @@ export function DraftCard({
       ? "正文有更新，建议重新提取"
       : `上次提取：${formatSavedAt(memoryExtractedAt)}`
     : "从今天正文提取长期记忆";
+  const memoryStatus =
+    memoryExtractedAt && !extractingMemory
+      ? memoryStale
+        ? "复盘已更新，待重新提取"
+        : isToday
+          ? "今日记忆已提取"
+          : "该日记忆已提取"
+      : null;
+  const memoryStatusTitle = memoryExtractedAt
+    ? `上次提取：${formatSavedAt(memoryExtractedAt)}`
+    : undefined;
 
   return (
     <section className="flex flex-col rounded-2xl border border-line/70 bg-canvas p-3 sm:p-4 lg:min-h-[640px]">
@@ -202,17 +216,36 @@ export function DraftCard({
               编辑内容
             </Button>
             {memoryEnabled ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onExtractMemory}
-                loading={extractingMemory}
-                disabled={loading}
-                title={memoryTitle}
-              >
-                <Brain className="h-4 w-4" />
-                提取记忆
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onExtractMemory}
+                  loading={extractingMemory}
+                  disabled={loading || extractingMemory}
+                  title={
+                    extractingMemory ? "正在提取记忆" : memoryTitle
+                  }
+                >
+                  {extractingMemory ? null : (
+                    <Brain className="h-4 w-4" />
+                  )}
+                  {extractingMemory ? "提取中…" : "提取记忆"}
+                </Button>
+                {memoryStatus ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-4",
+                      memoryStale
+                        ? "bg-butter-soft text-warning-deep ring-1 ring-butter/50"
+                        : "text-ink-soft",
+                    )}
+                    title={memoryStatusTitle}
+                  >
+                    {memoryStatus}
+                  </span>
+                ) : null}
+              </>
             ) : null}
           </div>
 
