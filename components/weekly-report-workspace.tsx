@@ -60,6 +60,7 @@ import {
   getWeeklyGenerationServerSnapshot,
   isWeeklyReportGeneratedSince,
   shouldCheckWeeklyGenerationRecovery,
+  shouldReportWeeklyGenerationFailure,
   startWeeklyGeneration,
   subscribeWeeklyGeneration,
 } from "@/lib/weekly-generation-store";
@@ -269,7 +270,11 @@ export function WeeklyReportWorkspace({
     weekStart: string;
     startedAt: number;
   } | null>(null);
-  const recoveringReportRef = useRef(false);
+  // 同一轮恢复可能被失败回调和 visibilitychange 同时触发，复用同一个 Promise
+  const recoveringReportRef = useRef<{
+    key: string;
+    promise: Promise<boolean>;
+  } | null>(null);
   const weekStartRef = useRef(weekStart);
   // 已经采用过的 generatedAt，避免恢复轮询和原请求重复提示
   const appliedGeneratedAtRef = useRef<string | null>(
@@ -337,69 +342,83 @@ export function WeeklyReportWorkspace({
    * 只有服务端版本晚于本次发起时间才采用，避免旧数据覆盖编辑。
    */
   const recoverGeneratedReport = useCallback(
-    async (
+    (
       targetWeekStart: string,
       startedAt: number | null,
     ): Promise<boolean> => {
-      if (isDemo || startedAt === null || recoveringReportRef.current) {
-        return false;
+      if (isDemo || startedAt === null) return Promise.resolve(false);
+      if (weekStartRef.current !== targetWeekStart) {
+        return Promise.resolve(false);
       }
-      if (weekStartRef.current !== targetWeekStart) return false;
 
-      recoveringReportRef.current = true;
+      const key = `${targetWeekStart}:${startedAt}`;
+      const inFlight = recoveringReportRef.current;
+      if (inFlight?.key === key) return inFlight.promise;
 
-      try {
-        const params = new URLSearchParams({
-          weekStart: targetWeekStart,
-        });
-        const response = await fetch(
-          `/api/weekly-reports?${params.toString()}`,
-        );
-        const payload = (await response.json().catch(() => ({}))) as
-          | (WeeklyReportLoadResult & { error?: string })
-          | { error?: string };
+      const task = (async (): Promise<boolean> => {
+        try {
+          const params = new URLSearchParams({
+            weekStart: targetWeekStart,
+          });
+          const response = await fetch(
+            `/api/weekly-reports?${params.toString()}`,
+          );
+          const payload = (await response.json().catch(() => ({}))) as
+            | (WeeklyReportLoadResult & { error?: string })
+            | { error?: string };
 
-        if (
-          !response.ok ||
-          !mountedRef.current ||
-          weekStartRef.current !== targetWeekStart
-        ) {
+          if (
+            !response.ok ||
+            !mountedRef.current ||
+            weekStartRef.current !== targetWeekStart
+          ) {
+            return false;
+          }
+
+          const recovered =
+            "report" in payload ? (payload.report ?? null) : null;
+
+          if (
+            !isWeeklyReportGeneratedSince(recovered, startedAt) ||
+            !recovered
+          ) {
+            return false;
+          }
+
+          // 原请求可能已经先一步返回并写入同一份结果，这里不再重复提示
+          const alreadyApplied =
+            appliedGeneratedAtRef.current === recovered.generatedAt;
+
+          setReport(recovered);
+          setContent(recovered.content);
+          setStatus(recovered.status);
+          setManualEdited(false);
+          clearDirty();
+          setLoadError("");
+          loadedWeekRef.current = recovered.weekStart;
+          appliedGeneratedAtRef.current = recovered.generatedAt;
+          generationStartedAtRef.current = null;
+          generationFailedRef.current = null;
+          generatingRef.current = false;
+          setIsGenerating(false);
+          clearWeeklyGeneration(targetWeekStart);
+
+          if (!alreadyApplied) toast.success("周报已生成并保存");
+          return true;
+        } catch {
+          // 恢复只是兜底，网络仍不可用时保持现状
           return false;
         }
+      })();
 
-        const recovered =
-          "report" in payload ? (payload.report ?? null) : null;
-
-        if (!isWeeklyReportGeneratedSince(recovered, startedAt) || !recovered) {
-          return false;
+      recoveringReportRef.current = { key, promise: task };
+      void task.finally(() => {
+        if (recoveringReportRef.current?.promise === task) {
+          recoveringReportRef.current = null;
         }
+      });
 
-        // 原请求可能已经先一步返回并写入同一份结果，这里不再重复提示
-        const alreadyApplied =
-          appliedGeneratedAtRef.current === recovered.generatedAt;
-
-        setReport(recovered);
-        setContent(recovered.content);
-        setStatus(recovered.status);
-        setManualEdited(false);
-        clearDirty();
-        setLoadError("");
-        loadedWeekRef.current = recovered.weekStart;
-        appliedGeneratedAtRef.current = recovered.generatedAt;
-        generationStartedAtRef.current = null;
-        generationFailedRef.current = null;
-        generatingRef.current = false;
-        setIsGenerating(false);
-        clearWeeklyGeneration(targetWeekStart);
-
-        if (!alreadyApplied) toast.success("周报已生成并保存");
-        return true;
-      } catch {
-        // 恢复只是兜底，网络仍不可用时保持现状
-        return false;
-      } finally {
-        recoveringReportRef.current = false;
-      }
+      return task;
     },
     [isDemo, clearDirty],
   );
@@ -472,25 +491,43 @@ export function WeeklyReportWorkspace({
       }
 
       if (job.status === "failed") {
-        if (job.weekStart === weekStart) {
-          toast.error(job.error || "生成周报失败");
+        const startedAt =
+          generationStartedAtRef.current ?? job.startedAt;
 
-          // 浏览器断连或切后台时服务端可能已经生成完成，静默补查一次
-          const startedAt =
-            generationStartedAtRef.current ?? job.startedAt;
+        generationStartedAtRef.current = null;
+        generationFailedRef.current = null;
 
-          generationStartedAtRef.current = null;
+        // 先解除忙碌态，再补查服务端是否其实已经生成完成
+        clearWeeklyGeneration(job.weekStart);
+        generatingRef.current = false;
+        setIsGenerating(false);
+
+        if (job.weekStart !== weekStart) return;
+
+        void (async () => {
+          const recovered = await recoverGeneratedReport(
+            job.weekStart,
+            startedAt,
+          );
+
+          // 恢复成功只保留成功提示；未恢复且仍在同一周才记录失败并报错
+          if (
+            !mountedRef.current ||
+            !shouldReportWeeklyGenerationFailure({
+              recovered,
+              jobWeekStart: job.weekStart,
+              currentWeekStart: weekStartRef.current,
+            })
+          ) {
+            return;
+          }
+
           generationFailedRef.current = {
             weekStart: job.weekStart,
             startedAt,
           };
-
-          void recoverGeneratedReport(job.weekStart, startedAt);
-        }
-
-        clearWeeklyGeneration(job.weekStart);
-        generatingRef.current = false;
-        setIsGenerating(false);
+          toast.error(job.error || "生成周报失败");
+        })();
       }
     };
 

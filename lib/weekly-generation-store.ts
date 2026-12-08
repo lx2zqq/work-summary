@@ -161,6 +161,17 @@ export function shouldCheckWeeklyGenerationRecovery(input: {
   return input.failedWeekStart === input.weekStart;
 }
 
+/**
+ * 失败后先补查服务端；恢复成功或已经切到其他周时不要再弹红色报错。
+ */
+export function shouldReportWeeklyGenerationFailure(input: {
+  recovered: boolean;
+  jobWeekStart: string;
+  currentWeekStart: string;
+}): boolean {
+  return !input.recovered && input.jobWeekStart === input.currentWeekStart;
+}
+
 export function resetWeeklyGenerationStore(): void {
   jobs.clear();
   promises.clear();

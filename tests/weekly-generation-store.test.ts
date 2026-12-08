@@ -6,6 +6,7 @@ import {
   isWeeklyReportGeneratedSince,
   resetWeeklyGenerationStore,
   shouldCheckWeeklyGenerationRecovery,
+  shouldReportWeeklyGenerationFailure,
   startWeeklyGeneration,
   subscribeWeeklyGeneration,
   type WeeklyGenerationJob,
@@ -223,6 +224,32 @@ describe("周报生成恢复判断", () => {
         weekStart: "2026-11-30",
         job: running,
         failedWeekStart: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("恢复成功或已切周时不再弹失败提示", () => {
+    expect(
+      shouldReportWeeklyGenerationFailure({
+        recovered: true,
+        jobWeekStart: WEEK,
+        currentWeekStart: WEEK,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldReportWeeklyGenerationFailure({
+        recovered: false,
+        jobWeekStart: WEEK,
+        currentWeekStart: WEEK,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldReportWeeklyGenerationFailure({
+        recovered: false,
+        jobWeekStart: WEEK,
+        currentWeekStart: "2026-11-30",
       }),
     ).toBe(false);
   });
