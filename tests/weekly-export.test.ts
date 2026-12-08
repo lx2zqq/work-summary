@@ -161,6 +161,51 @@ describe("buildWeeklyReportXlsx", () => {
     expect(worksheet.getRow(3).height).toBeGreaterThan(14);
   });
 
+  it("短内容收紧模板第 16 行的冗余高度", async () => {
+    const worksheet = getSheet(
+      await load(await buildWeeklyReportXlsx(buildContent(), meta)),
+    );
+
+    // 模板第 16 行写死 91pt，短内容时应回落到接近默认行高
+    expect(worksheet.getRow(16).height ?? 14).toBeLessThan(20);
+  });
+
+  it("长段落按实际列宽换行，不把锚点行顶到 409pt", async () => {
+    const content = buildContent();
+    content.summary.miantan = "很长的内容".repeat(250);
+
+    const worksheet = getSheet(
+      await load(await buildWeeklyReportXlsx(content, meta)),
+    );
+
+    // 1250 个汉字约 27 行，按 94 个半角宽度估算后不应顶满 409pt
+    expect(worksheet.getRow(3).height ?? 14).toBeLessThan(300);
+  });
+
+  it("大段文本使用左上对齐并开启自动换行", async () => {
+    const worksheet = getSheet(
+      await load(await buildWeeklyReportXlsx(buildContent(), meta)),
+    );
+
+    for (const address of ["C3", "C24", "C31", "C32"]) {
+      expect(worksheet.getCell(address).alignment).toMatchObject({
+        horizontal: "left",
+        vertical: "top",
+        wrapText: true,
+      });
+    }
+  });
+
+  it("打印设置按单页宽自适应", async () => {
+    const worksheet = getSheet(
+      await load(await buildWeeklyReportXlsx(buildContent(), meta)),
+    );
+
+    expect(worksheet.pageSetup.fitToPage).toBe(true);
+    expect(worksheet.pageSetup.fitToWidth).toBe(1);
+    expect(worksheet.pageSetup.fitToHeight).toBe(0);
+  });
+
   it("合并块按真实行高计算容量，避免撑出多余空白", async () => {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(

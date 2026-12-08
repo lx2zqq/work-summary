@@ -9,8 +9,12 @@ const TEMPLATE_PATH = path.join(
   "weekly-report-template.xlsx",
 );
 
-/** C:N 合并后的可用宽度，按默认列宽 9 估算；中文字符按 2 个宽度计 */
-const CHARS_PER_LINE = 52;
+/**
+ * C:N 共 12 列，按默认列宽约 8.43~9 估算，
+ * 每行约能容纳 96 个半角宽度；留少量余量避免文字被裁切。
+ * 中文字符按 2 个宽度计，约每行 47 个汉字。
+ */
+const CHARS_PER_LINE = 94;
 const LINE_HEIGHT = 16;
 const ROW_PADDING = 4;
 const DEFAULT_ROW_HEIGHT = 14;
@@ -131,16 +135,33 @@ export function fitRowHeight(
     if (offset > 0) otherRowsHeight += height;
   }
 
-  if (needed <= blockCapacity) return;
+  if (needed >= blockCapacity) {
+    const row = worksheet.getRow(rowNumber);
+    const current = readRowHeight(worksheet, rowNumber);
+    const target = Math.min(
+      MAX_ROW_HEIGHT,
+      Math.max(current, needed - otherRowsHeight),
+    );
 
-  const row = worksheet.getRow(rowNumber);
-  const current = readRowHeight(worksheet, rowNumber);
-  const target = Math.min(
-    MAX_ROW_HEIGHT,
-    Math.max(current, needed - otherRowsHeight),
+    if (target > current) row.height = target;
+    return;
+  }
+
+  // 内容比模板块矮时，优先收紧块尾那条模板写死的冗余高度
+  // （例如 C3:N16 的第 16 行 91pt），最低回到默认行高。
+  const lastRowNumber = rowNumber + blockRows - 1;
+  if (lastRowNumber === rowNumber) return;
+
+  const lastRow = worksheet.getRow(lastRowNumber);
+  const currentLast = readRowHeight(worksheet, lastRowNumber);
+  if (currentLast <= DEFAULT_ROW_HEIGHT) return;
+
+  const targetLast = Math.max(
+    DEFAULT_ROW_HEIGHT,
+    currentLast - (blockCapacity - needed),
   );
 
-  if (target > current) row.height = target;
+  if (targetLast < currentLast) lastRow.height = targetLast;
 }
 
 function enableWrapText(
@@ -149,6 +170,20 @@ function enableWrapText(
 ): void {
   const cell = worksheet.getCell(address);
   cell.alignment = { ...cell.alignment, wrapText: true };
+}
+
+/** 大段多行文本统一左上对齐，避免垂直居中放大上下留白 */
+function alignTextBlock(
+  worksheet: ExcelJS.Worksheet,
+  address: string,
+): void {
+  const cell = worksheet.getCell(address);
+  cell.alignment = {
+    ...cell.alignment,
+    horizontal: "left",
+    vertical: "top",
+    wrapText: true,
+  };
 }
 
 /** 读取模板并写入周报，返回可以直接下载的 xlsx Buffer */
@@ -220,6 +255,17 @@ export async function buildWeeklyReportXlsx(
     enableWrapText(worksheet, `C${row}`);
     fitRowHeight(worksheet, row, text, blockRows);
   }
+
+  // 模板里 C31/C32 自带水平居中，统一改成左上对齐；
+  // C3/C24 也去掉垂直居中，避免合并区域上下留白被放大。
+  for (const address of ["C3", "C24", "C31", "C32"]) {
+    alignTextBlock(worksheet, address);
+  }
+
+  // 打印或转 PDF 时按单页宽缩放，避免右侧列横向溢出分页
+  worksheet.pageSetup.fitToPage = true;
+  worksheet.pageSetup.fitToWidth = 1;
+  worksheet.pageSetup.fitToHeight = 0;
 
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer);
