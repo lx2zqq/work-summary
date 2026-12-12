@@ -242,6 +242,18 @@ export type ReviewSnippet = {
   finalText: string;
 };
 
+/** 学生卡片首屏统计：只含数量和日期，不携带记忆正文与复盘全文 */
+export type StudentCardStats = {
+  memoryCount: number;
+  lastReviewDate: string | null;
+};
+
+/** 学生详情抽屉按需加载的数据 */
+export type StudentDetailData = {
+  memories: Memory[];
+  reviews: ReviewSnippet[];
+};
+
 /** 周报状态：草稿可反复编辑，定稿后作为当周最终版本 */
 export type WeeklyReportStatus = "draft" | "finalized";
 

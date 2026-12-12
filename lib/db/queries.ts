@@ -48,6 +48,8 @@ import {
   type ReviewStyle,
   type SavedMemorySummary,
   type Student,
+  type StudentCardStats,
+  type StudentDetailData,
   type StudentStatus,
   type WeeklyReport,
   type WeeklyReportContent,
@@ -296,6 +298,117 @@ export async function deleteStudent(id: string): Promise<boolean> {
     .returning({ id: students.id });
 
   return Boolean(row);
+}
+
+/**
+ * 学生卡片只展示「记忆 N 条 / 最近跟进」。
+ * 只查匹配所需的两个小字段，在服务端算好后返回，避免把记忆正文和复盘全文送进首屏。
+ */
+export async function getStudentCardStats(
+  studentList: Student[],
+): Promise<Record<string, StudentCardStats>> {
+  if (studentList.length === 0) return {};
+
+  const stats: Record<string, StudentCardStats> = {};
+  for (const student of studentList) {
+    stats[student.id] = { memoryCount: 0, lastReviewDate: null };
+  }
+
+  const [memoryRows, reviewRows] = await Promise.all([
+    getDb()
+      .select({
+        studentId: memories.studentId,
+        studentName: memories.studentName,
+      })
+      .from(memories)
+      .where(eq(memories.status, "active")),
+    getDb()
+      .select({
+        reviewDate: reviews.reviewDate,
+        finalText: reviews.finalText,
+      })
+      .from(reviews)
+      .orderBy(desc(reviews.reviewDate))
+      .limit(500),
+  ]);
+
+  // 匹配规则与卡片原来的 memoriesFor 保持一致：优先 studentId，旧数据按姓名兜底
+  for (const row of memoryRows) {
+    for (const student of studentList) {
+      if (
+        row.studentId === student.id ||
+        (!row.studentId && row.studentName === student.name)
+      ) {
+        stats[student.id].memoryCount += 1;
+      }
+    }
+  }
+
+  // 复盘按日期倒序扫描，每位学生首次命中的日期就是最近跟进；全部命中后提前结束
+  const unmatched = new Set(studentList.map((student) => student.id));
+
+  for (const row of reviewRows) {
+    if (unmatched.size === 0) break;
+
+    for (const student of studentList) {
+      if (!unmatched.has(student.id)) continue;
+      if (row.finalText.includes(student.name)) {
+        stats[student.id].lastReviewDate = row.reviewDate;
+        unmatched.delete(student.id);
+      }
+    }
+  }
+
+  return stats;
+}
+
+/** 学生详情抽屉按需加载：只返回该学生的 active 记忆和最近 10 篇相关复盘 */
+export async function getStudentDetail(
+  studentId: string,
+): Promise<StudentDetailData | null> {
+  const [studentRow] = await getDb()
+    .select()
+    .from(students)
+    .where(eq(students.id, studentId))
+    .limit(1);
+
+  if (!studentRow) return null;
+
+  const student = mapStudent(studentRow);
+
+  const [memoryRows, reviewRows] = await Promise.all([
+    getDb()
+      .select()
+      .from(memories)
+      .where(
+        and(
+          eq(memories.status, "active"),
+          or(
+            eq(memories.studentId, student.id),
+            and(
+              isNull(memories.studentId),
+              eq(memories.studentName, student.name),
+            ),
+          ),
+        ),
+      )
+      .orderBy(desc(memories.importance), desc(memories.updatedAt)),
+    getDb()
+      .select({
+        id: reviews.id,
+        reviewDate: reviews.reviewDate,
+        finalText: reviews.finalText,
+      })
+      .from(reviews)
+      .where(ilike(reviews.finalText, `%${escapeLike(student.name)}%`))
+      .orderBy(desc(reviews.reviewDate))
+      .limit(10),
+  ]);
+
+  return {
+    memories: memoryRows.map(mapMemory),
+    reviews: reviewRows.filter((row) => row.finalText.trim().length > 0),
+  };
 }
 
 export async function getReviewByDate(

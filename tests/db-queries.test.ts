@@ -10,6 +10,8 @@ import {
   createMemory,
   createStudent,
   findMemories,
+  getStudentCardStats,
+  getStudentDetail,
   keepMemory,
   listMemories,
   listPendingArchiveMemories,
@@ -150,6 +152,216 @@ describe("listReviews", () => {
     ]);
 
     expect(await listReviews(2, "2026-11-01")).toEqual([]);
+  });
+});
+
+describe("getStudentCardStats", () => {
+  it("按 studentId 和姓名兜底统计 active 记忆，并取最新复盘日期", async () => {
+    const student = await createStudent({
+      name: "林小满",
+      grade: "初一",
+      subjects: "数学",
+      status: "在读",
+      note: null,
+    });
+    const other = await createStudent({
+      name: "陈一鸣",
+      grade: "初二",
+      subjects: "英语",
+      status: "在读",
+      note: null,
+    });
+
+    await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: "林小满",
+      category: "学习习惯",
+      content: "按 studentId 命中。",
+      importance: 2,
+    });
+    await createMemory({
+      scope: "student",
+      studentId: null,
+      studentName: "林小满",
+      category: "家长沟通",
+      content: "旧数据没有 studentId，按姓名命中。",
+      importance: 2,
+    });
+    await createMemory({
+      scope: "student",
+      studentId: other.id,
+      studentName: "陈一鸣",
+      category: "学习习惯",
+      content: "属于陈一鸣。",
+      importance: 2,
+    });
+    const archived = await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: "林小满",
+      category: "其他",
+      content: "已归档，不计入。",
+      importance: 2,
+    });
+    await archiveMemory(archived.id);
+
+    // 故意乱序写入，验证按 reviewDate 倒序取最新
+    for (const [date, finalText] of [
+      ["2026-11-01", "林小满的作业完成了。"],
+      ["2026-11-03", "和林小满妈妈沟通了续费。"],
+      ["2026-11-02", "陈一鸣今天请假。"],
+    ] as const) {
+      await saveReview({
+        date,
+        rawInput: "测试",
+        draft: emptyDraft(),
+        finalText,
+        style: "concise",
+        conversation: [],
+        round: 0,
+      });
+    }
+
+    const stats = await getStudentCardStats([student, other]);
+
+    expect(stats[student.id]).toEqual({
+      memoryCount: 2,
+      lastReviewDate: "2026-11-03",
+    });
+    expect(stats[other.id]).toEqual({
+      memoryCount: 1,
+      lastReviewDate: "2026-11-02",
+    });
+  });
+
+  it("空名单直接返回空对象", async () => {
+    expect(await getStudentCardStats([])).toEqual({});
+  });
+});
+
+describe("getStudentDetail", () => {
+  it("返回该学生的 active 记忆和相关复盘", async () => {
+    const student = await createStudent({
+      name: "林小满",
+      grade: "初一",
+      subjects: "数学",
+      status: "在读",
+      note: null,
+    });
+    const other = await createStudent({
+      name: "陈一鸣",
+      grade: "初二",
+      subjects: "英语",
+      status: "在读",
+      note: null,
+    });
+
+    const low = await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: "林小满",
+      category: "学习习惯",
+      content: "重要度较低。",
+      importance: 1,
+    });
+    const high = await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: "林小满",
+      category: "家长沟通",
+      content: "重要度最高。",
+      importance: 3,
+    });
+    const fallback = await createMemory({
+      scope: "student",
+      studentId: null,
+      studentName: "林小满",
+      category: "其他",
+      content: "没有 studentId，按姓名兜底。",
+      importance: 2,
+    });
+    await createMemory({
+      scope: "student",
+      studentId: other.id,
+      studentName: "陈一鸣",
+      category: "学习习惯",
+      content: "属于陈一鸣。",
+      importance: 3,
+    });
+    const archived = await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: "林小满",
+      category: "其他",
+      content: "已归档，不返回。",
+      importance: 3,
+    });
+    await archiveMemory(archived.id);
+
+    await saveReview({
+      date: "2026-11-01",
+      rawInput: "测试",
+      draft: emptyDraft(),
+      finalText: "林小满今天的作业完成得不错。",
+      style: "concise",
+      conversation: [],
+      round: 0,
+    });
+    await saveReview({
+      date: "2026-11-02",
+      rawInput: "测试",
+      draft: emptyDraft(),
+      finalText: "今天没有提到学生。",
+      style: "concise",
+      conversation: [],
+      round: 0,
+    });
+
+    const detail = await getStudentDetail(student.id);
+
+    expect(detail?.memories.map((memory) => memory.id)).toEqual([
+      high.id,
+      fallback.id,
+      low.id,
+    ]);
+    expect(detail?.reviews.map((review) => review.reviewDate)).toEqual([
+      "2026-11-01",
+    ]);
+  });
+
+  it("学生不存在时返回 null", async () => {
+    expect(
+      await getStudentDetail("00000000-0000-4000-8000-000000000000"),
+    ).toBeNull();
+  });
+
+  it("相关复盘最多返回最近 10 篇", async () => {
+    const student = await createStudent({
+      name: "林小满",
+      grade: "初一",
+      subjects: "数学",
+      status: "在读",
+      note: null,
+    });
+
+    for (let day = 1; day <= 12; day += 1) {
+      await saveReview({
+        date: `2026-11-${String(day).padStart(2, "0")}`,
+        rawInput: "测试",
+        draft: emptyDraft(),
+        finalText: `林小满第 ${day} 天的复盘。`,
+        style: "concise",
+        conversation: [],
+        round: 0,
+      });
+    }
+
+    const detail = await getStudentDetail(student.id);
+
+    expect(detail?.reviews).toHaveLength(10);
+    expect(detail?.reviews[0]?.reviewDate).toBe("2026-11-12");
+    expect(detail?.reviews[9]?.reviewDate).toBe("2026-11-03");
   });
 });
 

@@ -4,12 +4,37 @@ import {
   isValidUuid,
   requireApiSession,
 } from "@/lib/api-helpers";
-import { deleteStudent, updateStudent } from "@/lib/db/queries";
+import {
+  deleteStudent,
+  getStudentDetail,
+  updateStudent,
+} from "@/lib/db/queries";
 import { studentInputSchema } from "@/lib/schema";
 
 type RouteParams = {
   params: Promise<{ id: string }>;
 };
+
+export async function GET(_request: Request, context: RouteParams) {
+  const unauthorized = await requireApiSession();
+  if (unauthorized) return unauthorized;
+
+  const { id } = await context.params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: "学生 ID 不对" }, { status: 400 });
+  }
+
+  try {
+    const detail = await getStudentDetail(id);
+    if (!detail) {
+      return NextResponse.json({ error: "没有找到这个学生" }, { status: 404 });
+    }
+    return NextResponse.json(detail);
+  } catch (error) {
+    console.error("[students:GET]", error);
+    return NextResponse.json({ error: "加载学生详情失败" }, { status: 500 });
+  }
+}
 
 export async function PATCH(request: Request, context: RouteParams) {
   const unauthorized = await requireApiSession();

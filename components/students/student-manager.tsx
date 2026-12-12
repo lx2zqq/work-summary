@@ -22,6 +22,8 @@ import type {
   Memory,
   ReviewSnippet,
   Student,
+  StudentCardStats,
+  StudentDetailData,
   StudentStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -60,6 +62,12 @@ const EMPTY_FORM: FormState = {
   note: "",
 };
 
+/** 新建学生还没有服务端统计，先按空数据处理 */
+const EMPTY_STATS: StudentCardStats = {
+  memoryCount: 0,
+  lastReviewDate: null,
+};
+
 type StudentPageState = {
   query?: string;
   statusFilter?: "all" | StudentStatus;
@@ -73,12 +81,15 @@ export type StudentStore = {
 
 export function StudentManager({
   initialStudents,
+  initialStats,
   store,
   memories = [],
   reviews = [],
   demoMode = false,
 }: {
   initialStudents: Student[];
+  /** 非演示模式下由服务端算好的卡片统计，不再随页面传全量记忆和复盘 */
+  initialStats?: Record<string, StudentCardStats>;
   store?: StudentStore;
   memories?: Memory[];
   reviews?: ReviewSnippet[];
@@ -113,6 +124,8 @@ export function StudentManager({
   const deleteLockRef = useRef(false);
   const saveAbortRef = useRef<AbortController | null>(null);
   const deleteAbortRef = useRef<AbortController | null>(null);
+  // 详情抽屉按需加载后的内存缓存；编辑、删除或服务端统计刷新后失效
+  const detailCacheRef = useRef<Map<string, StudentDetailData>>(new Map());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -123,6 +136,10 @@ export function StudentManager({
       deleteAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    detailCacheRef.current.clear();
+  }, [initialStats]);
 
   // 服务端刷新后同步 props；在渲染期间比较，避免 effect 里 setState
   const [initialSnapshot, setInitialSnapshot] = useState(initialStudents);
@@ -239,6 +256,9 @@ export function StudentManager({
 
       if (!mountedRef.current || saveAbortRef.current !== controller) return;
 
+      // 改名或改状态后，缓存里的详情可能已经过期
+      if (editing) detailCacheRef.current.delete(editing.id);
+
       setStudents((previous) =>
         editing
           ? previous.map((item) =>
@@ -296,6 +316,7 @@ export function StudentManager({
         return;
       }
 
+      detailCacheRef.current.delete(target.id);
       setStudents((previous) =>
         previous.filter((item) => item.id !== target.id),
       );
@@ -390,9 +411,14 @@ export function StudentManager({
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {filtered.map((student) => {
-            const studentMemories = memoriesFor(student);
-            const studentReviews = reviewsFor(student);
-            const lastReviewDate = studentReviews[0]?.reviewDate ?? null;
+            // 演示模式继续用内存数据算，正式模式直接读服务端统计
+            const stats = demoMode
+              ? {
+                  memoryCount: memoriesFor(student).length,
+                  lastReviewDate:
+                    reviewsFor(student)[0]?.reviewDate ?? null,
+                }
+              : (initialStats?.[student.id] ?? EMPTY_STATS);
 
             return (
               <article
@@ -444,15 +470,15 @@ export function StudentManager({
                       <span>
                         记忆{" "}
                         <span className="font-medium text-ink">
-                          {studentMemories.length}
+                          {stats.memoryCount}
                         </span>{" "}
                         条
                       </span>
                       <span>
                         最近跟进{" "}
                         <span className="font-medium text-ink">
-                          {lastReviewDate
-                            ? formatDateShort(lastReviewDate)
+                          {stats.lastReviewDate
+                            ? formatDateShort(stats.lastReviewDate)
                             : "暂无"}
                         </span>
                       </span>
@@ -610,6 +636,7 @@ export function StudentManager({
         memories={detailStudent ? memoriesFor(detailStudent) : []}
         reviews={detailStudent ? reviewsFor(detailStudent) : []}
         demoMode={demoMode}
+        detailCache={detailCacheRef}
       />
     </div>
   );
