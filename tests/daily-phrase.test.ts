@@ -124,6 +124,14 @@ describe("pickDailyPhrases", () => {
     }
   });
 
+  it("话术不写死单次考试节点，全年通用", () => {
+    const phrases = Object.values(DAILY_PHRASES).flat();
+
+    for (const phrase of phrases) {
+      expect(phrase).not.toMatch(/期中|期末|月考/);
+    }
+  });
+
   it("句式有变化，不是全部同一个开头", () => {
     const phrases = Object.values(DAILY_PHRASES).flat();
     const openers = new Set(phrases.map((phrase) => phrase.slice(0, 2)));

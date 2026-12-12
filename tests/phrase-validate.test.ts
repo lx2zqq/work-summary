@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PHRASE_MAX_LENGTH,
   PHRASE_MIN_LENGTH,
+  PHRASE_RULES,
   canAddMorePhrases,
   collectExistingPhrases,
   isPhraseTheme,
@@ -128,6 +129,17 @@ describe("validateCustomPhrase", () => {
     });
 
     expect(issues).toEqual([]);
+  });
+});
+
+describe("话术润色规则", () => {
+  it("要求把单次考试节点泛化为全年通用表达", () => {
+    expect(PHRASE_RULES).toContain("期中");
+    expect(PHRASE_RULES).toContain("期末");
+    expect(PHRASE_RULES).toContain("月考");
+    expect(PHRASE_RULES).toContain("考前");
+    expect(PHRASE_RULES).toContain("阶段考试");
+    expect(PHRASE_RULES).toContain("复习阶段");
   });
 });
 
