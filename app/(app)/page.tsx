@@ -2,10 +2,13 @@ import { Workspace } from "@/components/workspace/workspace";
 import { requireSession } from "@/lib/auth";
 import { isValidISODate, todayISO } from "@/lib/date";
 import {
-  getReviewByDate,
+  getReviewRowByDate,
   getSettings,
+  listPendingArchiveMemories,
   listStudents,
   listUpcomingFollowUpMemories,
+  mapReviewRow,
+  syncMemoryLifecycleIfStale,
 } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
@@ -22,14 +25,23 @@ export default async function HomePage({
   const reviewDate =
     date && isValidISODate(date) ? date : todayISO();
 
-  const settings = await getSettings();
-  const [review, students, followUpMemories] = await Promise.all([
-    getReviewByDate(reviewDate, settings),
-    listStudents(),
-    settings.enableMemory
-      ? listUpcomingFollowUpMemories(6)
-      : Promise.resolve([]),
-  ]);
+  // 生命周期推进不阻塞首屏，失败只记日志
+  void syncMemoryLifecycleIfStale().catch((error) => {
+    console.error("[memories:lifecycle]", error);
+  });
+
+  // 设置与首屏数据并发查询，拿到设置后再映射复盘正文
+  const [settings, reviewRow, students, followUpMemories, pendingMemories] =
+    await Promise.all([
+      getSettings(),
+      getReviewRowByDate(reviewDate),
+      listStudents(),
+      listUpcomingFollowUpMemories(6),
+      listPendingArchiveMemories(),
+    ]);
+
+  const review = mapReviewRow(reviewRow, settings);
+  const memoryEnabled = settings.enableMemory;
 
   return (
     <Workspace
@@ -37,7 +49,8 @@ export default async function HomePage({
       initialReview={review}
       initialStudents={students}
       initialSettings={settings}
-      initialFollowUpMemories={followUpMemories}
+      initialFollowUpMemories={memoryEnabled ? followUpMemories : []}
+      initialPendingMemories={memoryEnabled ? pendingMemories : []}
     />
   );
 }

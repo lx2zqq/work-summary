@@ -314,6 +314,27 @@ export async function getReviewByDate(
   return mapReview(rows[0], settings);
 }
 
+/** 首页首屏和 settings 并发读取原始行，拿到 settings 后再统一映射 */
+export async function getReviewRowByDate(
+  date: string,
+): Promise<typeof reviews.$inferSelect | null> {
+  const rows = await getDb()
+    .select()
+    .from(reviews)
+    .where(eq(reviews.reviewDate, date))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+/** 配合 getReviewRowByDate：用已加载的 settings 映射，避免二次查库 */
+export function mapReviewRow(
+  row: typeof reviews.$inferSelect | null,
+  settings: AppSettings,
+): ReviewRecord | null {
+  return row ? mapReview(row, settings) : null;
+}
+
 /** 导出单次最多返回的复盘篇数，超出时接口会带 X-Export-Truncated 提示 */
 export const MAX_EXPORT_REVIEWS = 2000;
 
@@ -388,21 +409,23 @@ export async function listReviews(
   beforeDate?: string,
   preloadedSettings?: AppSettings,
 ): Promise<ReviewListItem[]> {
-  const rows = await getDb()
-    .select({
-      id: reviews.id,
-      reviewDate: reviews.reviewDate,
-      style: reviews.style,
-      finalText: reviews.finalText,
-      draft: reviews.draft,
-      updatedAt: reviews.updatedAt,
-    })
-    .from(reviews)
-    .where(beforeDate ? lt(reviews.reviewDate, beforeDate) : undefined)
-    .orderBy(desc(reviews.reviewDate))
-    .limit(limit);
-
-  const settings = preloadedSettings ?? (await getSettings());
+  // 未预加载设置时与列表查询并发，省掉一次串行往返
+  const [rows, settings] = await Promise.all([
+    getDb()
+      .select({
+        id: reviews.id,
+        reviewDate: reviews.reviewDate,
+        style: reviews.style,
+        finalText: reviews.finalText,
+        draft: reviews.draft,
+        updatedAt: reviews.updatedAt,
+      })
+      .from(reviews)
+      .where(beforeDate ? lt(reviews.reviewDate, beforeDate) : undefined)
+      .orderBy(desc(reviews.reviewDate))
+      .limit(limit),
+    preloadedSettings ? Promise.resolve(preloadedSettings) : getSettings(),
+  ]);
 
   return rows.map((row) => {
     const draft = row.draft ? normalizeDraft(row.draft) : emptyDraft();
@@ -655,6 +678,55 @@ export async function syncMemoryLifecycle(
   };
 }
 
+const MEMORY_LIFECYCLE_TTL_MS = 10 * 60 * 1000;
+
+type MemoryLifecycleResult = { pending: number; archived: number };
+
+/** 上次成功完成生命周期流转的时间；0 表示本进程内尚未执行 */
+let memoryLifecycleCompletedAt = 0;
+/** 进行中的流转 Promise，并发调用共享，避免同时发出多组 UPDATE */
+let memoryLifecycleInFlight: Promise<MemoryLifecycleResult> | null = null;
+
+/**
+ * 进程内节流的生命周期推进：
+ * - TTL 内直接返回空结果，不查库；
+ * - 并发调用复用同一个 in-flight Promise；
+ * - 失败不更新时间戳，下一次调用可以重试。
+ */
+export function syncMemoryLifecycleIfStale(
+  now = new Date(),
+  ttlMs = MEMORY_LIFECYCLE_TTL_MS,
+): Promise<MemoryLifecycleResult> {
+  if (memoryLifecycleInFlight) return memoryLifecycleInFlight;
+
+  if (
+    memoryLifecycleCompletedAt > 0 &&
+    Date.now() - memoryLifecycleCompletedAt < ttlMs
+  ) {
+    return Promise.resolve({ pending: 0, archived: 0 });
+  }
+
+  const task = syncMemoryLifecycle(now)
+    .then((result) => {
+      memoryLifecycleCompletedAt = Date.now();
+      return result;
+    })
+    .finally(() => {
+      if (memoryLifecycleInFlight === task) {
+        memoryLifecycleInFlight = null;
+      }
+    });
+
+  memoryLifecycleInFlight = task;
+  return task;
+}
+
+/** 测试辅助：清空节流状态，让下一次调用强制查库 */
+export function resetMemoryLifecycleThrottle(): void {
+  memoryLifecycleCompletedAt = 0;
+  memoryLifecycleInFlight = null;
+}
+
 /** 用户主动保留：转为长期记忆，或顺延 7 天有效期 */
 export async function keepMemory(
   id: string,
@@ -718,7 +790,7 @@ export async function restoreMemory(id: string): Promise<Memory | null> {
 }
 
 export async function listActiveMemories(limit = 200): Promise<Memory[]> {
-  await syncMemoryLifecycle();
+  await syncMemoryLifecycleIfStale();
 
   const rows = await getDb()
     .select()

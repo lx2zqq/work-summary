@@ -59,7 +59,8 @@ function createDb(): AppDatabase {
         // 保留关闭开关，便于以后切到 PgBouncer 事务池时禁用 Prepared Statements
         prepare: process.env.DB_PREPARE?.trim().toLowerCase() !== "false",
         max: resolvePoolMax(process.env.DB_POOL_MAX),
-        idle_timeout: 20,
+        idle_timeout: 300,
+        max_lifetime: 60 * 30,
         connect_timeout: 10,
       });
 

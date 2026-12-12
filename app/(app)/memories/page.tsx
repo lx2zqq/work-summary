@@ -5,7 +5,7 @@ import {
   getSettings,
   listMemories,
   listStudents,
-  syncMemoryLifecycle,
+  syncMemoryLifecycleIfStale,
 } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +22,8 @@ export default async function MemoriesPage({
   const initialStudentId =
     typeof student === "string" ? student : undefined;
 
-  // 先完成生命周期更新（两段 UPDATE 串行），再并发读取页面数据
-  await syncMemoryLifecycle();
+  // 生命周期推进按 TTL 节流，避免每次切页都串行写库
+  await syncMemoryLifecycleIfStale();
   const [memories, students, settings] = await Promise.all([
     listMemories(),
     listStudents(),

@@ -184,7 +184,7 @@ active ──(阶段性记忆过期)──▶ pending_archive ──(宽限期�
 - 到期后 `syncMemoryLifecycle` 把记忆推进到 `pending_archive`，设置 `archive_after = now + 5 天`、`archive_reason = '已过建议时效'`；
 - 宽限期结束仍未被保留，则软归档为 `archived`。
 
-推进采用惰性方式：生成或提取读取记忆前、记忆页渲染前、`GET /api/memories/pending` 都会串行执行一次 `syncMemoryLifecycle`，不依赖定时任务。需要固定节奏时，可以配置 `CRON_SECRET` 后由外部在凌晨调用 `POST /api/cron/memories-lifecycle`；不配置不影响主流程。
+推进采用惰性方式：生成、提取和记忆页读取前，以及 `GET /api/memories/pending`，都会经 `syncMemoryLifecycleIfStale` 按 10 分钟 TTL 节流执行；首页首屏只非阻塞触发，不阻塞渲染；并发调用复用同一个进行中的 Promise。该机制不依赖定时任务。需要固定节奏时，可以配置 `CRON_SECRET` 后由外部在凌晨调用 `POST /api/cron/memories-lifecycle`（该入口始终直接执行 `syncMemoryLifecycle`）；不配置不影响主流程。
 
 只有 `active` 且未过期的记忆会进入 Prompt，`archived` 永远不会注入。用户可以：
 

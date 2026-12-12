@@ -16,10 +16,12 @@ import {
   listReviews,
   listUpcomingFollowUpMemories,
   mutateCustomPhrases,
+  resetMemoryLifecycleThrottle,
   restoreMemory,
   saveExtractedMemories,
   saveReview,
   syncMemoryLifecycle,
+  syncMemoryLifecycleIfStale,
   updateMemory,
   updateStudent,
 } from "@/lib/db/queries";
@@ -536,6 +538,81 @@ describe("记忆生命周期", () => {
 
     const pending = await listPendingArchiveMemories(20);
     expect(pending.map((item) => item.id)).toEqual([expired.id]);
+  });
+});
+
+describe("syncMemoryLifecycleIfStale", () => {
+  const now = new Date("2026-11-27T10:00:00.000Z");
+  const baseInput = {
+    scope: "general" as const,
+    studentId: null,
+    studentName: null,
+    category: "工作流程" as const,
+    content: "本周五前提交续费名单。",
+    importance: 2,
+  };
+
+  beforeEach(() => {
+    resetMemoryLifecycleThrottle();
+  });
+
+  it("TTL 内跳过查库，reset 后重新执行", async () => {
+    const expired = await createMemory({
+      ...baseInput,
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+    });
+
+    expect(await syncMemoryLifecycleIfStale(now)).toEqual({
+      pending: 1,
+      archived: 0,
+    });
+
+    const another = await createMemory({
+      ...baseInput,
+      content: "另一条到期记忆。",
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+    });
+
+    // TTL 内直接返回空结果，新过期记忆仍是 active
+    expect(await syncMemoryLifecycleIfStale(now)).toEqual({
+      pending: 0,
+      archived: 0,
+    });
+
+    let listed = await listMemories(20);
+    let byId = new Map(listed.map((memory) => [memory.id, memory]));
+    expect(byId.get(expired.id)?.status).toBe("pending_archive");
+    expect(byId.get(another.id)?.status).toBe("active");
+
+    resetMemoryLifecycleThrottle();
+
+    expect(await syncMemoryLifecycleIfStale(now)).toEqual({
+      pending: 1,
+      archived: 0,
+    });
+
+    listed = await listMemories(20);
+    byId = new Map(listed.map((memory) => [memory.id, memory]));
+    expect(byId.get(another.id)?.status).toBe("pending_archive");
+  });
+
+  it("并发调用复用同一个 in-flight Promise", async () => {
+    await createMemory({
+      ...baseInput,
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+    });
+
+    const [first, second] = await Promise.all([
+      syncMemoryLifecycleIfStale(now),
+      syncMemoryLifecycleIfStale(now),
+    ]);
+
+    // 共用一个 Promise，解析结果是同一个对象
+    expect(first).toBe(second);
+    expect(first).toEqual({ pending: 1, archived: 0 });
   });
 });
 

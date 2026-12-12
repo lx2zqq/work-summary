@@ -98,7 +98,11 @@ type Props = {
   initialStudents: Student[];
   initialSettings: AppSettings;
   initialFollowUpMemories: Memory[];
+  initialPendingMemories?: Memory[];
 };
+
+/** 稳定的空数组引用，避免默认值在每次渲染时触发状态重置 */
+const EMPTY_MEMORIES: Memory[] = [];
 
 /** 切换详略后静默记住偏好，失败不打扰用户 */
 function rememberDefaultStyle(style: ReviewStyle): void {
@@ -115,6 +119,7 @@ export function Workspace({
   initialStudents,
   initialSettings,
   initialFollowUpMemories,
+  initialPendingMemories = EMPTY_MEMORIES,
 }: Props) {
   const router = useRouter();
   const initialJob = getGenerationJob();
@@ -165,7 +170,16 @@ export function Workspace({
   const [newMemories, setNewMemories] = useState<
     SavedMemorySummary[] | null
   >(null);
-  const [pendingMemories, setPendingMemories] = useState<Memory[]>([]);
+  const [pendingMemories, setPendingMemories] =
+    useState<Memory[]>(initialPendingMemories);
+  // 父级传入新列表时在渲染阶段重置，避免 effect 内的级联 setState
+  const [syncedInitialPendingMemories, setSyncedInitialPendingMemories] =
+    useState(initialPendingMemories);
+
+  if (initialPendingMemories !== syncedInitialPendingMemories) {
+    setSyncedInitialPendingMemories(initialPendingMemories);
+    setPendingMemories(initialPendingMemories);
+  }
   const [pendingMemoryBusyId, setPendingMemoryBusyId] = useState<
     string | null
   >(null);
@@ -279,33 +293,6 @@ export function Workspace({
     queueMicrotask(consume);
     return subscribeMemoryExtraction(consume);
   }, [date]);
-
-  // 进入复盘页时拉取待归档记忆；读取失败不影响写作，静默处理
-  useEffect(() => {
-    const controller = new AbortController();
-
-    void (async () => {
-      try {
-        const response = await fetch("/api/memories/pending", {
-          signal: controller.signal,
-        });
-
-        if (!response.ok) return;
-
-        const data = (await response.json().catch(() => ({}))) as {
-          memories?: Memory[];
-        };
-
-        if (!controller.signal.aborted) {
-          setPendingMemories(data.memories ?? []);
-        }
-      } catch {
-        // 提示条只是辅助信息，不打扰用户
-      }
-    })();
-
-    return () => controller.abort();
-  }, []);
 
   const handlePendingMemoryAction = useCallback(
     async (id: string, action: "keep_permanent" | "archive") => {
