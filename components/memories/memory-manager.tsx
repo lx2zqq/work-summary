@@ -25,6 +25,8 @@ import { formatDateCN } from "@/lib/date";
 import {
   formatMemoryImportance,
   formatMemoryRemaining,
+  memorySortDate,
+  sortMemoriesByTime,
 } from "@/lib/memory";
 import {
   getCategoriesForScope,
@@ -54,6 +56,7 @@ type Props = {
   initialMemories: Memory[];
   students: Student[];
   memoryEnabled: boolean;
+  initialStudentId?: string;
   store?: MemoryStore;
 };
 
@@ -117,6 +120,60 @@ const SCOPE_FILTER_OPTIONS: Array<{ value: ScopeFilter; label: string }> = [
   { value: "general", label: "通用" },
 ];
 
+type SortMode = "group" | "newest" | "oldest";
+
+const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
+  { value: "group", label: "按学生分组" },
+  { value: "newest", label: "最新优先" },
+  { value: "oldest", label: "最早优先" },
+];
+
+type StudentFilterOption = {
+  key: string;
+  title: string;
+  count: number;
+};
+
+/** 学生筛选与分组共用同一个 key，姓名兜底时也不会串组 */
+function memoryStudentKey(memory: Memory): string {
+  return memory.studentId ?? `name:${memory.studentName ?? "未关联"}`;
+}
+
+/** 从学生详情跳转时，尽量还原成对应的学生分组 */
+function resolveInitialStudentFilter(
+  memories: Memory[],
+  students: Student[],
+  initialStudentId?: string,
+): string {
+  if (!initialStudentId) return "all";
+
+  const studentMemories = memories.filter(
+    (memory) => memory.status !== "archived" && memory.scope === "student",
+  );
+
+  if (
+    studentMemories.some(
+      (memory) => memory.studentId === initialStudentId,
+    )
+  ) {
+    return initialStudentId;
+  }
+
+  // 历史记忆可能只存了姓名，也按姓名对回学生
+  const student = students.find((item) => item.id === initialStudentId);
+  if (
+    student &&
+    studentMemories.some(
+      (memory) =>
+        !memory.studentId && memory.studentName === student.name,
+    )
+  ) {
+    return `name:${student.name}`;
+  }
+
+  return "all";
+}
+
 function groupMemories(memories: Memory[]): {
   students: MemoryGroup[];
   general: Memory[];
@@ -133,8 +190,7 @@ function groupMemories(memories: Memory[]): {
       continue;
     }
 
-    const key =
-      memory.studentId ?? `name:${memory.studentName ?? "未关联"}`;
+    const key = memoryStudentKey(memory);
     const title = memory.studentName ?? "未关联学生";
     const group = studentMap.get(key) ?? { key, title, items: [] };
 
@@ -173,12 +229,21 @@ export function MemoryManager({
   initialMemories,
   students,
   memoryEnabled,
+  initialStudentId,
   store,
 }: Props) {
   const [memories, setMemories] = useState(initialMemories);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [category, setCategory] = useState<"all" | MemoryCategory>("all");
+  const [studentFilter, setStudentFilter] = useState(() =>
+    resolveInitialStudentFilter(
+      initialMemories,
+      students,
+      initialStudentId,
+    ),
+  );
+  const [sortMode, setSortMode] = useState<SortMode>("group");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Memory | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -228,13 +293,40 @@ export function MemoryManager({
     [memories],
   );
 
-  // 只展示当前范围里真实存在条目的分类，避免一排空标签
+  const allGroups = useMemo(() => groupMemories(memories), [memories]);
+
+  const studentOptions = useMemo<StudentFilterOption[]>(
+    () =>
+      allGroups.students.map((group) => ({
+        key: group.key,
+        title: group.title,
+        count: group.items.length,
+      })),
+    [allGroups],
+  );
+
+  const showStudentFilter =
+    scope !== "general" && studentOptions.length > 0;
+
+  // 学生被删光或切换范围后，筛选值自动失效，避免停在空结果上
+  const effectiveStudentFilter =
+    showStudentFilter &&
+    studentFilter !== "all" &&
+    studentOptions.some((option) => option.key === studentFilter)
+      ? studentFilter
+      : "all";
+
+  // 只展示当前范围和当前学生下真实存在条目的分类，避免一排空标签
   const scopeMemories = useMemo(
     () =>
       visibleMemories.filter(
-        (memory) => scope === "all" || memory.scope === scope,
+        (memory) =>
+          (scope === "all" || memory.scope === scope) &&
+          (effectiveStudentFilter === "all" ||
+            (memory.scope === "student" &&
+              memoryStudentKey(memory) === effectiveStudentFilter)),
       ),
-    [visibleMemories, scope],
+    [visibleMemories, scope, effectiveStudentFilter],
   );
 
   const availableCategories = useMemo(
@@ -268,8 +360,7 @@ export function MemoryManager({
   const filtered = useMemo(() => {
     const keyword = query.trim();
 
-    return visibleMemories.filter((memory) => {
-      if (scope !== "all" && memory.scope !== scope) return false;
+    return scopeMemories.filter((memory) => {
       if (
         effectiveCategory !== "all" &&
         memory.category !== effectiveCategory
@@ -284,17 +375,24 @@ export function MemoryManager({
         (value) => value.toLowerCase().includes(needle),
       );
     });
-  }, [visibleMemories, query, scope, effectiveCategory]);
+  }, [scopeMemories, query, effectiveCategory]);
 
   const filtering =
     scope !== "all" ||
+    effectiveStudentFilter !== "all" ||
     effectiveCategory !== "all" ||
     Boolean(query.trim());
+
+  function changeScope(next: ScopeFilter) {
+    setScope(next);
+    if (next === "general") setStudentFilter("all");
+  }
 
   function resetFilters() {
     setQuery("");
     setScope("all");
     setCategory("all");
+    setStudentFilter("all");
   }
 
   function chipClass(active: boolean) {
@@ -306,8 +404,16 @@ export function MemoryManager({
     );
   }
 
-  const allGroups = useMemo(() => groupMemories(memories), [memories]);
   const groups = useMemo(() => groupMemories(filtered), [filtered]);
+
+  const timeline = useMemo(
+    () =>
+      sortMode === "group"
+        ? []
+        : sortMemoriesByTime(filtered, sortMode),
+    [filtered, sortMode],
+  );
+
   const visibleCount = visibleMemories.length;
 
   function openCreate() {
@@ -550,11 +656,12 @@ export function MemoryManager({
 
   const lifecycleBusy = lifecycleBusyId !== null;
 
-  function renderMemoryCard(memory: Memory) {
+  function renderMemoryCard(memory: Memory, showOwner = false) {
     const importance = formatMemoryImportance(memory.importance);
     const pending = memory.status === "pending_archive";
     const ephemeral = memory.lifecycle === "ephemeral";
     const remaining = formatMemoryRemaining(memory.expiresAt);
+    const sortDate = memorySortDate(memory);
 
     return (
       <article key={memory.id} className="paper-card p-4">
@@ -562,6 +669,13 @@ export function MemoryManager({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="blue">{memory.category}</Badge>
+              {showOwner ? (
+                <Badge tone="stone">
+                  {memory.scope === "general"
+                    ? "通用"
+                    : memory.studentName ?? "未关联学生"}
+                </Badge>
+              ) : null}
               {pending ? <Badge tone="amber">待归档</Badge> : null}
               {!pending && ephemeral ? (
                 <span className="text-[11px] text-ink-soft">
@@ -591,7 +705,7 @@ export function MemoryManager({
               </p>
             ) : null}
             <p className="mt-1 text-[11px] text-ink-soft">
-              {memory.sourceDate ? formatDateCN(memory.sourceDate) : "手动添加"}
+              {sortDate ? formatDateCN(sortDate) : "手动添加"}
             </p>
           </div>
 
@@ -718,58 +832,92 @@ export function MemoryManager({
           </Button>
         </div>
 
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <SearchInput
-            value={query}
-            onValueChange={setQuery}
-            placeholder="搜索内容、学生或分类…"
-            className="sm:w-52 sm:shrink-0"
-          />
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchInput
+              value={query}
+              onValueChange={setQuery}
+              placeholder="搜索内容、学生或分类…"
+              className="w-full sm:w-52 sm:shrink-0"
+            />
 
-          <Segmented<ScopeFilter>
-            options={SCOPE_FILTER_OPTIONS}
-            value={scope}
-            onChange={setScope}
-            ariaLabel="记忆范围"
-            className="shrink-0 [&>button]:flex-1 [&>button]:px-2.5 [&>button]:text-xs sm:[&>button]:flex-none"
-          />
+            <Segmented<ScopeFilter>
+              options={SCOPE_FILTER_OPTIONS}
+              value={scope}
+              onChange={changeScope}
+              ariaLabel="记忆范围"
+              className="w-full shrink-0 [&>button]:flex-1 [&>button]:px-2.5 [&>button]:text-xs sm:w-auto sm:[&>button]:flex-none"
+            />
+
+            <div className="flex items-center gap-2 lg:ml-auto">
+              {showStudentFilter ? (
+                <Select
+                  value={effectiveStudentFilter}
+                  onChange={(event) =>
+                    setStudentFilter(event.target.value)
+                  }
+                  className="h-9 w-36 shrink-0 text-xs"
+                  aria-label="按学生筛选"
+                >
+                  <option value="all">全部学生</option>
+                  {studentOptions.map((option) => (
+                    <option key={option.key} value={option.key}>
+                      {option.title} ({option.count})
+                    </option>
+                  ))}
+                </Select>
+              ) : null}
+
+              <Select
+                value={sortMode}
+                onChange={(event) =>
+                  setSortMode(event.target.value as SortMode)
+                }
+                className="h-9 w-28 shrink-0 text-xs"
+                aria-label="记忆排序"
+              >
+                {SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
 
           {showCategoryFilter ? (
-            <>
-              <span className="hidden h-5 w-px shrink-0 bg-line sm:block" />
-              <div className="relative min-w-0 flex-1">
-                <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 py-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={effectiveCategory === "all"}
-                    onClick={() => setCategory("all")}
-                    className={chipClass(effectiveCategory === "all")}
-                  >
-                    全部分类
-                  </button>
+            <div className="relative min-w-0">
+              <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 py-0.5">
+                <button
+                  type="button"
+                  aria-pressed={effectiveCategory === "all"}
+                  onClick={() => setCategory("all")}
+                  className={chipClass(effectiveCategory === "all")}
+                >
+                  全部分类
+                </button>
 
-                  {availableCategories.map((item) => {
-                    const active = effectiveCategory === item;
+                {availableCategories.map((item) => {
+                  const active = effectiveCategory === item;
 
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setCategory(item)}
-                        className={chipClass(active)}
-                      >
-                        {item}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span
-                  aria-hidden
-                  className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-paper to-transparent sm:hidden"
-                />
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setCategory(item)}
+                      className={chipClass(active)}
+                    >
+                      {item}
+                    </button>
+                  );
+                })}
               </div>
-            </>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-paper to-transparent sm:hidden"
+              />
+            </div>
           ) : null}
         </div>
 
@@ -819,7 +967,7 @@ export function MemoryManager({
             清除筛选
           </Button>
         </div>
-      ) : (
+      ) : sortMode === "group" ? (
         <div className="space-y-4">
           {groups.students.length > 0 ? (
             <section className="space-y-3">
@@ -846,6 +994,10 @@ export function MemoryManager({
             </section>
           ) : null}
         </div>
+      ) : (
+        <section className="space-y-2">
+          {timeline.map((memory) => renderMemoryCard(memory, true))}
+        </section>
       )}
 
       {archivedMemories.length > 0 ? (

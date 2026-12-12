@@ -10,10 +10,12 @@ import {
   hasSameMemoryContent,
   isMemoryExtractionStale,
   memorySimilarity,
+  memorySortDate,
   normalizeMemoryText,
   resolveMemoryExpiry,
   resolveMemoryStudent,
   selectMemoriesForPrompt,
+  sortMemoriesByTime,
 } from "@/lib/memory";
 import type { Memory, Student } from "@/lib/types";
 
@@ -529,6 +531,89 @@ describe("resolveMemoryExpiry", () => {
     expect(
       resolveMemoryExpiry({ lifecycle: "ephemeral", ttlDays: 0, now }),
     ).toBe("2026-11-28T00:00:00.000Z");
+  });
+});
+
+describe("memorySortDate", () => {
+  it("优先使用来源日期", () => {
+    expect(
+      memorySortDate(
+        memory({
+          sourceDate: "2026-11-20",
+          createdAt: "2026-12-01T02:00:00.000Z",
+        }),
+      ),
+    ).toBe("2026-11-20");
+  });
+
+  it("没有来源日期时按上海时区取创建日期", () => {
+    expect(
+      memorySortDate(
+        memory({
+          sourceDate: null,
+          createdAt: "2026-11-12T17:30:00.000Z",
+        }),
+      ),
+    ).toBe("2026-11-13");
+  });
+
+  it("创建时间非法时返回空串", () => {
+    expect(
+      memorySortDate(
+        memory({ sourceDate: null, createdAt: "not-a-date" }),
+      ),
+    ).toBe("");
+  });
+});
+
+describe("sortMemoriesByTime", () => {
+  const memories = [
+    memory({
+      id: "old",
+      sourceDate: "2026-11-01",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    }),
+    memory({
+      id: "manual",
+      sourceDate: null,
+      createdAt: "2026-11-10T02:00:00.000Z",
+      updatedAt: "2026-11-10T02:00:00.000Z",
+    }),
+    memory({
+      id: "same-early",
+      sourceDate: "2026-11-20",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    }),
+    memory({
+      id: "same-late",
+      sourceDate: "2026-11-20",
+      updatedAt: "2026-11-22T00:00:00.000Z",
+    }),
+    memory({
+      id: "newest",
+      sourceDate: "2026-12-01",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    }),
+  ];
+
+  it("最新优先按展示日期倒序，同一天按更新时间倒序", () => {
+    expect(
+      sortMemoriesByTime(memories, "newest").map((item) => item.id),
+    ).toEqual(["newest", "same-late", "same-early", "manual", "old"]);
+  });
+
+  it("最早优先按展示日期正序，同一天按更新时间正序", () => {
+    expect(
+      sortMemoriesByTime(memories, "oldest").map((item) => item.id),
+    ).toEqual(["old", "manual", "same-early", "same-late", "newest"]);
+  });
+
+  it("不修改原数组", () => {
+    const before = memories.map((item) => item.id);
+
+    sortMemoriesByTime(memories, "newest");
+
+    expect(memories.map((item) => item.id)).toEqual(before);
   });
 });
 

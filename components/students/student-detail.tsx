@@ -101,10 +101,20 @@ export function StudentDetail({
         </div>
 
         <section className="mt-5">
-          <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
-            <Brain className="h-3.5 w-3.5" />
-            长期记忆
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+              <Brain className="h-3.5 w-3.5" />
+              长期记忆
+            </h3>
+            {!demoMode && memories.length > 0 ? (
+              <Link
+                href={`/memories?student=${student.id}`}
+                className="inline-flex items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+              >
+                管理 <span aria-hidden>→</span>
+              </Link>
+            ) : null}
+          </div>
 
           <div className="mt-2 space-y-2">
             {memories.length === 0 ? (

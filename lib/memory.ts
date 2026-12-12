@@ -91,6 +91,36 @@ export function formatMemoryRemaining(
   return days === 0 ? "今天到期" : `剩余 ${days} 天`;
 }
 
+/**
+ * 记忆在时间流里的展示日期：优先来源日期，否则取创建日期（上海时区）。
+ * 卡片底部与排序共用，避免展示日期和排序结果对不上。
+ */
+export function memorySortDate(
+  memory: Pick<Memory, "sourceDate" | "createdAt">,
+): string {
+  if (memory.sourceDate) return memory.sourceDate;
+
+  const created = new Date(memory.createdAt);
+  if (!Number.isFinite(created.getTime())) return "";
+
+  return todayISO(created);
+}
+
+/** 按展示日期排序，同一天再按最后更新时间排序；不修改原数组 */
+export function sortMemoriesByTime(
+  memories: Memory[],
+  order: "newest" | "oldest",
+): Memory[] {
+  const direction = order === "newest" ? -1 : 1;
+
+  return [...memories].sort((a, b) => {
+    const byDate = memorySortDate(a).localeCompare(memorySortDate(b));
+    if (byDate !== 0) return byDate * direction;
+
+    return a.updatedAt.localeCompare(b.updatedAt) * direction;
+  });
+}
+
 export function normalizeMemoryText(value: string): string {
   return value
     .replace(/[\s，。！？、；：""''（）()【】《》]/g, "")

@@ -10,9 +10,15 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function MemoriesPage() {
+export default async function MemoriesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ student?: string | string[] }>;
+}) {
   // 查询之前先鉴权：layout 和 page 是并行渲染的，不能只依赖 layout
   await requireSession();
+
+  const { student } = await searchParams;
 
   // 串行读取，避免 Supabase 连接池在并发查询时卡住
   await syncMemoryLifecycle();
@@ -27,6 +33,9 @@ export default async function MemoriesPage() {
         initialMemories={memories}
         students={students}
         memoryEnabled={settings.enableMemory}
+        initialStudentId={
+          typeof student === "string" ? student : undefined
+        }
       />
     </div>
   );
