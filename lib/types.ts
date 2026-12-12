@@ -252,6 +252,8 @@ export type StudentCardStats = {
 export type StudentDetailData = {
   memories: Memory[];
   reviews: ReviewSnippet[];
+  /** 相关复盘总篇数，列表仍只携带最近 10 篇正文 */
+  reviewCount: number;
 };
 
 /** 周报状态：草稿可反复编辑，定稿后作为当周最终版本 */

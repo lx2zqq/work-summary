@@ -376,7 +376,13 @@ export async function getStudentDetail(
 
   const student = mapStudent(studentRow);
 
-  const [memoryRows, reviewRows] = await Promise.all([
+  // 列表与计数共用同一口径：姓名命中且正文非空，避免空正文占掉 LIMIT 名额
+  const reviewWhere = and(
+    ilike(reviews.finalText, `%${escapeLike(student.name)}%`),
+    sql`btrim(${reviews.finalText}) <> ''`,
+  );
+
+  const [memoryRows, reviewRows, [countRow]] = await Promise.all([
     getDb()
       .select()
       .from(memories)
@@ -400,14 +406,19 @@ export async function getStudentDetail(
         finalText: reviews.finalText,
       })
       .from(reviews)
-      .where(ilike(reviews.finalText, `%${escapeLike(student.name)}%`))
+      .where(reviewWhere)
       .orderBy(desc(reviews.reviewDate))
       .limit(10),
+    getDb()
+      .select({ total: count() })
+      .from(reviews)
+      .where(reviewWhere),
   ]);
 
   return {
     memories: memoryRows.map(mapMemory),
-    reviews: reviewRows.filter((row) => row.finalText.trim().length > 0),
+    reviews: reviewRows,
+    reviewCount: Number(countRow?.total ?? 0),
   };
 }
 

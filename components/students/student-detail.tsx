@@ -104,9 +104,14 @@ export function StudentDetail({
         if (controller.signal.aborted) return;
         if (!response.ok || !data) throw new Error("加载失败");
 
+        const nextReviews = Array.isArray(data.reviews) ? data.reviews : [];
         const next: StudentDetailData = {
           memories: Array.isArray(data.memories) ? data.memories : [],
-          reviews: Array.isArray(data.reviews) ? data.reviews : [],
+          reviews: nextReviews,
+          reviewCount:
+            typeof data.reviewCount === "number"
+              ? data.reviewCount
+              : nextReviews.length,
         };
 
         detailCache?.current.set(studentId, next);
@@ -147,6 +152,9 @@ export function StudentDetail({
 
   const viewMemories = demoMode ? memories : (detail?.memories ?? []);
   const viewReviews = demoMode ? reviews : (detail?.reviews ?? []);
+  const totalReviewCount = demoMode
+    ? reviews.length
+    : (detail?.reviewCount ?? viewReviews.length);
   const lastReview = viewReviews[0]?.reviewDate ?? null;
   const lastReviewShort = lastReview
     ? lastReview.slice(5).replace("-", "/")
@@ -208,7 +216,7 @@ export function StudentDetail({
               </div>
               <div>
                 <p className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums">
-                  {viewReviews.length}
+                  {totalReviewCount}
                 </p>
                 <p className="mt-1 text-[10px] text-ink-soft">相关复盘</p>
               </div>

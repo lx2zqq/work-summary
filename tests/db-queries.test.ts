@@ -328,6 +328,7 @@ describe("getStudentDetail", () => {
     expect(detail?.reviews.map((review) => review.reviewDate)).toEqual([
       "2026-11-01",
     ]);
+    expect(detail?.reviewCount).toBe(1);
   });
 
   it("学生不存在时返回 null", async () => {
@@ -356,12 +357,23 @@ describe("getStudentDetail", () => {
         round: 0,
       });
     }
+    // 空正文即使命中姓名也不应占掉 LIMIT 名额或计入总数
+    await saveReview({
+      date: "2026-11-13",
+      rawInput: "测试",
+      draft: emptyDraft(),
+      finalText: "   ",
+      style: "concise",
+      conversation: [],
+      round: 0,
+    });
 
     const detail = await getStudentDetail(student.id);
 
     expect(detail?.reviews).toHaveLength(10);
     expect(detail?.reviews[0]?.reviewDate).toBe("2026-11-12");
     expect(detail?.reviews[9]?.reviewDate).toBe("2026-11-03");
+    expect(detail?.reviewCount).toBe(12);
   });
 });
 
