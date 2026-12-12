@@ -18,6 +18,7 @@ import {
 import { avatarTone } from "@/lib/avatar-tone";
 import { formatDateShort } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import type {
   Memory,
   ReviewSnippet,
@@ -251,6 +252,7 @@ export function StudentManager({
               throw new Error(data.error || "保存失败");
             }
 
+            invalidateRouterCache();
             return data.student;
           })();
 
@@ -310,6 +312,8 @@ export function StudentManager({
         if (!response.ok) {
           throw new Error(data.error || "删除失败");
         }
+
+        invalidateRouterCache();
       }
 
       if (!mountedRef.current || deleteAbortRef.current !== controller) {

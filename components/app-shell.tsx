@@ -4,6 +4,7 @@ import {
   MobileNav,
 } from "@/components/app-nav";
 import { MascotFace } from "@/components/mascots";
+import { RouterCacheSync } from "@/components/router-cache-sync";
 import { GenerationIndicator } from "@/components/workspace/generation-indicator";
 
 export function AppShell({
@@ -33,7 +34,12 @@ export function AppShell({
           </BrandHomeLink>
 
           <div className="flex items-center gap-2">
-            {isDemo ? null : <GenerationIndicator />}
+            {isDemo ? null : (
+              <>
+                <RouterCacheSync />
+                <GenerationIndicator />
+              </>
+            )}
             <DesktopNav basePath={basePath} />
           </div>
         </div>

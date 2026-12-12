@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { toast } from "sonner";
 import { clearGeneration, getGenerationJob } from "@/lib/generation-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   hasDraftContent,
   type QAPair,
@@ -124,6 +125,9 @@ export function useWorkspaceAutosave({
           throw new Error(data.error || "保存失败");
         }
 
+        // 自动暂存已经落库，让历史等路由的客户端缓存失效
+        invalidateRouterCache();
+
         const nextSavedAt =
           data.review?.updatedAt ?? new Date().toISOString();
         savedAtRef.current = nextSavedAt;
@@ -227,7 +231,10 @@ export function useWorkspaceAutosave({
 
     if (typeof navigator !== "undefined" && navigator.sendBeacon) {
       const blob = new Blob([body], { type: "application/json" });
-      if (navigator.sendBeacon("/api/reviews", blob)) return;
+      if (navigator.sendBeacon("/api/reviews", blob)) {
+        invalidateRouterCache();
+        return;
+      }
     }
 
     void fetch("/api/reviews", {
@@ -236,6 +243,7 @@ export function useWorkspaceAutosave({
       body,
       keepalive: true,
     }).catch(() => {});
+    invalidateRouterCache();
   }, []);
 
   useEffect(() => {

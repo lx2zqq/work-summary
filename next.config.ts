@@ -33,6 +33,14 @@ const nextConfig: NextConfig = {
   // 这个应用没有按 Cache Components 的动态数据模型设计；
   // 构建环境可能自动开启它，导致动态页面一直挂起
   cacheComponents: false,
+  experimental: {
+    // 动态页面缓存 5 分钟，切页直接复用 RSC payload；
+    // 真实写操作通过 lib/router-cache 主动刷新当前路由
+    staleTimes: {
+      dynamic: 300,
+      static: 300,
+    },
+  },
   async headers() {
     return [
       {

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatMemoryRemaining } from "@/lib/memory";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import type { Memory } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +85,8 @@ export function FollowUpRemindersCard({
         if (!response.ok) {
           throw new Error(data.error || "操作失败");
         }
+
+        invalidateRouterCache();
       }
 
       if (!mountedRef.current) return;

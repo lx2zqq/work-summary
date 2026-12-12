@@ -45,6 +45,7 @@ import {
   weekdayCN,
 } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   buildDemoWeeklyGeneratedContent,
   buildDemoWeeklyReports,
@@ -851,6 +852,7 @@ export function WeeklyReportWorkspace({
           throw new Error(payload.error || "保存周报失败");
         }
 
+        invalidateRouterCache();
         nextReport = payload.report;
       }
 
@@ -961,6 +963,8 @@ export function WeeklyReportWorkspace({
           throw new Error(payload.error || "生成周报失败");
         }
 
+        // request 不绑定组件生命周期，切走后完成也要让 AppShell 触发刷新
+        invalidateRouterCache();
         return payload.report;
       },
     });

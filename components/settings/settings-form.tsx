@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { todayISO } from "@/lib/date";
 import { resetGenerationStore } from "@/lib/generation-store";
 import { resetPageStateStore } from "@/lib/page-state-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
 import type { AppSettings } from "@/lib/types";
@@ -106,6 +107,7 @@ export function SettingsForm({
         throw new Error(data.error || "保存失败");
       }
 
+      invalidateRouterCache();
       if (data.settings) setSettings(data.settings);
       toast.success("设置已保存");
     } catch (error) {

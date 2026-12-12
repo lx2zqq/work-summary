@@ -24,6 +24,7 @@ import {
 import { copyText } from "@/lib/clipboard";
 import { formatDateCN, weekdayCN } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   dayOfMonth,
   matchStudents,
@@ -295,6 +296,8 @@ export function HistoryList({
       if (!response.ok) {
         throw new Error(data.error || "删除失败");
       }
+
+      invalidateRouterCache();
 
       if (!mountedRef.current || deleteAbortRef.current !== controller) {
         return;

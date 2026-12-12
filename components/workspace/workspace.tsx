@@ -51,6 +51,7 @@ import {
   subscribeMemoryExtraction,
 } from "@/lib/memory-extract-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import { setSelectedDate } from "@/lib/selected-date";
 import { renderReview } from "@/lib/template";
 import {
@@ -110,7 +111,11 @@ function rememberDefaultStyle(style: ReviewStyle): void {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ defaultStyle: style }),
-  }).catch(() => {});
+  })
+    .then((response) => {
+      if (response.ok) invalidateRouterCache();
+    })
+    .catch(() => {});
 }
 
 export function Workspace({
@@ -314,6 +319,8 @@ export function Workspace({
         if (!response.ok) {
           throw new Error(data.error || "操作失败");
         }
+
+        invalidateRouterCache();
 
         if (!mountedRef.current) return;
 
@@ -562,6 +569,14 @@ export function Workspace({
           quiet: Boolean(options.quiet),
           silentSuccess: Boolean(options.silentSuccess),
         });
+
+        // 提取改动了记忆或提取时间，切回其他路由时需要拿新数据
+        if (
+          !data.skipped &&
+          (savedMemories.length > 0 || Boolean(data.extractedAt))
+        ) {
+          invalidateRouterCache();
+        }
 
         return true;
       } catch (error) {

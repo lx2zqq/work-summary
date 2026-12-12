@@ -1,4 +1,5 @@
 import { mergeFollowUpDraft, normalizeDraft } from "./draft";
+import { invalidateRouterCache } from "./router-cache";
 import {
   MAX_QUESTIONS_PER_ROUND,
   emptyDraft,
@@ -381,6 +382,10 @@ export function startGeneration(input: StartGenerationInput): {
         !fallback && typeof data.savedAt === "string"
           ? data.savedAt
           : null;
+
+      // 服务端已把生成结果落库，历史等路由的客户端缓存需要失效；
+      // 即使这个结果因任务过期被丢弃，落库本身也已经发生
+      if (savedAt) invalidateRouterCache();
 
       // 旧任务晚到不能覆盖新任务；任务已被清掉时直接丢弃结果
       if (getGenerationJob()?.id !== job.id) return null;

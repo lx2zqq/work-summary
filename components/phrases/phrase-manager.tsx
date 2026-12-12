@@ -18,6 +18,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DAILY_PHRASES } from "@/lib/daily-phrase";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   MAX_CUSTOM_PHRASES,
   type AppSettings,
@@ -190,6 +191,7 @@ export function PhraseManager({
       });
       const next = await readPhrases(response);
 
+      invalidateRouterCache();
       setPhrases(next);
       setPreview(null);
       setText("");
@@ -239,6 +241,7 @@ export function PhraseManager({
           body: JSON.stringify({ content, theme: editTheme }),
         });
         next = await readPhrases(response);
+        invalidateRouterCache();
       }
 
       setPhrases(next);
@@ -267,6 +270,7 @@ export function PhraseManager({
           method: "DELETE",
         });
         next = await readPhrases(response);
+        invalidateRouterCache();
       }
 
       setPhrases(next);
@@ -311,6 +315,7 @@ export function PhraseManager({
           throw new Error(data.error || "保存失败");
         }
 
+        invalidateRouterCache();
         setDisabledBuiltinPhrases(data.settings.disabledBuiltinPhrases);
       }
 

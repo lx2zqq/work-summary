@@ -36,6 +36,7 @@ import {
   type MemorySortMode,
 } from "@/lib/memory";
 import { getPageState } from "@/lib/page-state-store";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   getCategoriesForScope,
   getDefaultCategoryForScope,
@@ -603,6 +604,7 @@ export function MemoryManager({
               throw new Error(data.error || "保存失败");
             }
 
+            invalidateRouterCache();
             return data.memory;
           })();
 
@@ -656,6 +658,8 @@ export function MemoryManager({
         if (!response.ok) {
           throw new Error(data.error || "删除失败");
         }
+
+        invalidateRouterCache();
       }
 
       if (!mountedRef.current || deleteAbortRef.current !== controller) {
@@ -711,6 +715,7 @@ export function MemoryManager({
           throw new Error(data.error || "操作失败");
         }
 
+        invalidateRouterCache();
         updated = data.memory;
       }
 
