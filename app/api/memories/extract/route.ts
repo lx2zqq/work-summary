@@ -88,8 +88,10 @@ export async function POST(request: Request) {
       });
     }
 
-    const students = await listStudents();
-    const existing = await listActiveMemories(200);
+    const [students, existing] = await Promise.all([
+      listStudents(),
+      listActiveMemories(200),
+    ]);
 
     // 有结构化草稿时重新渲染并去掉每日固定话术，避免套话被反复提取成通用记忆；
     // 旧数据没有 draft 内容时才回退到已保存的 finalText。

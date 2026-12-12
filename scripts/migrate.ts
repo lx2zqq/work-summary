@@ -31,7 +31,7 @@ async function main() {
     const db = drizzlePostgres(client);
     await migratePostgres(db, { migrationsFolder });
     await client.end();
-    console.log("✓ Supabase / Postgres 迁移完成");
+    console.log("✓ PostgreSQL 迁移完成");
     return;
   }
 

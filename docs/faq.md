@@ -28,21 +28,21 @@ npm run db:migrate
 
 服务器环境确认：
 
-- `.env` 里的 `DATABASE_URL` 是 Supabase/Postgres 连接串；
+- `.env` 里的 `DATABASE_URL` 是 PostgreSQL 连接串；
 - 用同一个连接串执行 `npm run db:migrate`；
-- 迁移后 Supabase Table Editor 能看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表。
+- 迁移后用 `psql "$DATABASE_URL" -c '\dt'` 或数据库客户端能看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表。
 
 ## 生产环境报「必须配置 DATABASE_URL」
 
-生产环境不会回退到 PGlite。编辑服务器项目目录的 `.env`，填入 Supabase/Postgres 连接串，然后执行 `sudo systemctl restart work-summary`。下次自动部署会重新执行迁移和构建。
+生产环境不会回退到 PGlite。编辑服务器项目目录的 `.env`，填入 PostgreSQL 连接串（本机自建或云托管），然后执行 `sudo systemctl restart work-summary`。下次自动部署会重新执行迁移和构建。
 
-## 连接 Supabase 报 `unsupported startup parameter: pgbouncer`
+## 连接数据库报 `unsupported startup parameter: pgbouncer`
 
-连接串里混入了 Prisma 专用参数。删除 `pgbouncer=true` 和 `connection_limit=1`，保留 `sslmode=require`。应用运行时和迁移脚本都会自动清理这两个参数；如果用 `psql` 等外部工具连接，仍需手动去掉。
+连接串里混入了 Prisma 专用参数。删除 `pgbouncer=true` 和 `connection_limit=1`；云托管连接串保留 `sslmode=require`。应用运行时和迁移脚本都会自动清理这两个参数；如果用 `psql` 等外部工具连接，仍需手动去掉。
 
 ## 数据库报 `relation does not exist` / 没有表
 
-建表迁移没有跑成功，或者服务器 `.env` 的 `DATABASE_URL` 指向了另一个 Supabase 项目。用正确的连接串执行 `npm run db:migrate`，再到 Table Editor 确认表是否存在。
+建表迁移没有跑成功，或者服务器 `.env` 的 `DATABASE_URL` 指向了另一个数据库实例。用正确的连接串执行 `npm run db:migrate`，再用 `psql "$DATABASE_URL" -c '\dt'` 确认表是否存在。
 
 ## 生成时 504 / 超时
 
@@ -93,7 +93,7 @@ npm run db:migrate
 
 ## PGlite 初始化失败 / 数据库被锁
 
-PGlite 同一时间只能被一个进程打开。不要同时开多个 `npm run dev`，也不要在开发服务器运行时执行迁移。生产环境请用 Supabase/Postgres。
+PGlite 同一时间只能被一个进程打开。不要同时开多个 `npm run dev`，也不要在开发服务器运行时执行迁移。生产环境请用 PostgreSQL。
 
 ## 复制按钮在公网 HTTP 下没反应
 

@@ -33,6 +33,14 @@ function normalizeDatabaseUrl(raw: string): string {
   }
 }
 
+/** 连接池上限：默认 5，仅接受 1–20 的整数，非法值回退默认值 */
+function resolvePoolMax(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (!value || !/^\d+$/.test(value)) return 5;
+  const parsed = Number(value);
+  return parsed >= 1 && parsed <= 20 ? parsed : 5;
+}
+
 function createDb(): AppDatabase {
   const rawUrl = process.env.DATABASE_URL?.trim();
   const url = rawUrl ? normalizeDatabaseUrl(rawUrl) : "";
@@ -40,7 +48,7 @@ function createDb(): AppDatabase {
   // 生产环境必须用真实数据库，禁止静默回退到 PGlite 导致数据丢失
   if (!url && process.env.NODE_ENV === "production") {
     throw new Error(
-      "生产环境必须配置 DATABASE_URL（Supabase/Postgres），不能使用 PGlite",
+      "生产环境必须配置 DATABASE_URL（PostgreSQL），不能使用 PGlite",
     );
   }
 
@@ -48,8 +56,9 @@ function createDb(): AppDatabase {
     const client =
       globalForDb.__pg ??
       postgres(url, {
-        prepare: false,
-        max: 1,
+        // 保留关闭开关，便于以后切到 PgBouncer 事务池时禁用 Prepared Statements
+        prepare: process.env.DB_PREPARE !== "false",
+        max: resolvePoolMax(process.env.DB_POOL_MAX),
         idle_timeout: 20,
         connect_timeout: 10,
       });

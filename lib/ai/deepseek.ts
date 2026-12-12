@@ -148,7 +148,7 @@ export type GenerateOptions = {
   signal?: AbortSignal;
   /**
    * 工具模式降级时才补查的预注入数据。
-   * 正常路径不调用，避免生成前串行查库；不传则沿用 context 自带的数据。
+   * 正常路径不调用，避免生成前预查库；不传则沿用 context 自带的数据。
    */
   loadFallbackContext?: () => Promise<
     Pick<PromptContext, "students" | "memories" | "recentReviews">

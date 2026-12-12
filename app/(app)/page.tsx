@@ -22,13 +22,14 @@ export default async function HomePage({
   const reviewDate =
     date && isValidISODate(date) ? date : todayISO();
 
-  // 串行读取，避免 Supabase 连接池在并发查询时卡住
   const settings = await getSettings();
-  const review = await getReviewByDate(reviewDate, settings);
-  const students = await listStudents();
-  const followUpMemories = settings.enableMemory
-    ? await listUpcomingFollowUpMemories(6)
-    : [];
+  const [review, students, followUpMemories] = await Promise.all([
+    getReviewByDate(reviewDate, settings),
+    listStudents(),
+    settings.enableMemory
+      ? listUpcomingFollowUpMemories(6)
+      : Promise.resolve([]),
+  ]);
 
   return (
     <Workspace

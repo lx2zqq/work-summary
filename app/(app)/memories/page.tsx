@@ -22,11 +22,13 @@ export default async function MemoriesPage({
   const initialStudentId =
     typeof student === "string" ? student : undefined;
 
-  // 串行读取，避免 Supabase 连接池在并发查询时卡住
+  // 先完成生命周期更新（两段 UPDATE 串行），再并发读取页面数据
   await syncMemoryLifecycle();
-  const memories = await listMemories();
-  const students = await listStudents();
-  const settings = await getSettings();
+  const [memories, students, settings] = await Promise.all([
+    listMemories(),
+    listStudents(),
+    getSettings(),
+  ]);
 
   return (
     <div className="space-y-4">

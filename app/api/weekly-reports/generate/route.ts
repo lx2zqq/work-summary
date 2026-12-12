@@ -50,7 +50,6 @@ export async function POST(request: Request) {
   const sourceEndDate = parsed.data.sourceEndDate ?? week.weekEnd;
 
   try {
-    // 严格串行读取，避免并发查询占满 Supabase 连接池
     const reviews = await listWeeklySourceReviews(sourceStartDate, sourceEndDate);
 
     if (reviews.length === 0) {
@@ -60,8 +59,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const memories = await listActiveMemories();
-    const students = await listActiveStudents();
+    const [memories, students] = await Promise.all([
+      listActiveMemories(),
+      listActiveStudents(),
+    ]);
     const computedActiveStudentsByGrade =
       summarizeActiveStudentsByGrade(students);
 

@@ -144,7 +144,7 @@ describe("周报端到端流程", () => {
   it("多篇日报 + 活跃记忆 + 在读学员组装后导出五大板块", async () => {
     await seedWeek();
 
-    // 串行组装，和生成接口的读取顺序保持一致
+    // 按生成接口的读取顺序组装测试数据
     const reviews = await listWeeklySourceReviews(
       "2026-11-23",
       "2026-11-29",

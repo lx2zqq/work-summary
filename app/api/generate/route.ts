@@ -50,29 +50,31 @@ type ContextBundle = {
   loadFallbackContext?: () => Promise<PreInjectedContext>;
 };
 
-/** 串行读取，避免 Supabase 连接池在并发查询时卡住 */
 async function loadPreInjectedContext(
   input: GenerateRequest,
   settings: PromptContext["settings"],
 ): Promise<PreInjectedContext> {
-  const students = await listStudents();
-  const memories =
-    settings.enableMemory && input.mode !== "restyle"
-      ? selectMemoriesForPrompt(await listActiveMemories(), {
-          corpus: [
-            input.rawInput,
-            ...input.answers.map(
-              (pair) => `${pair.question} ${pair.answer}`,
-            ),
-          ].join("\n"),
-          students,
-          limit: 40,
-        })
-      : [];
-  const recentReviews =
+  const withMemories = settings.enableMemory && input.mode !== "restyle";
+  const [students, activeMemories, recentReviews] = await Promise.all([
+    listStudents(),
+    withMemories ? listActiveMemories() : Promise.resolve([]),
     input.mode === "final"
-      ? await getRecentReviews(input.date, 2)
-      : [];
+      ? getRecentReviews(input.date, 2)
+      : Promise.resolve([]),
+  ]);
+
+  const memories = withMemories
+    ? selectMemoriesForPrompt(activeMemories, {
+        corpus: [
+          input.rawInput,
+          ...input.answers.map(
+            (pair) => `${pair.question} ${pair.answer}`,
+          ),
+        ].join("\n"),
+        students,
+        limit: 40,
+      })
+    : [];
 
   return { students, memories, recentReviews };
 }
@@ -101,7 +103,7 @@ async function buildContext(
     toolsEnabled,
   };
 
-  // 工具模式下这些数据不再进 prompt：只在模型不支持工具时补查，省掉生成前的串行查库
+  // 工具模式下这些数据不再进 prompt：只在模型不支持工具时补查，省掉生成前的预查库
   if (toolsEnabled && input.mode !== "restyle" && isAiConfigured()) {
     return {
       context,

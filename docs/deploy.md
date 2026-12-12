@@ -3,7 +3,7 @@
 目标架构：
 
 - 本地开发：PGlite，不需要安装数据库；
-- 生产数据库：Supabase Postgres；
+- 生产数据库：本机自建 PostgreSQL（`127.0.0.1` 直连）或云托管 PostgreSQL；
 - 应用：Next.js 以 Node 服务常驻腾讯云轻量服务器，systemd 托管，Nginx/Caddy 反向代理；
 - 发布：GitHub Actions 在 `main` 的 CI 通过后，通过 SSH 执行 `scripts/deploy.sh`。
 
@@ -20,7 +20,9 @@
 | `REVIEW_ASR_MODEL` | 否 | 默认 `FunAudioLLM/SenseVoiceSmall` |
 | `APP_PASSWORD` | 是 | 访问密码，服务端校验 |
 | `AUTH_SECRET` | 是 | Cookie 签名密钥，至少 32 字节 |
-| `DATABASE_URL` | 生产必填 | Supabase/Postgres 连接串；本地留空使用 PGlite |
+| `DATABASE_URL` | 生产必填 | PostgreSQL 连接串（本机自建或云托管）；本地留空使用 PGlite |
+| `DB_POOL_MAX` | 否 | 连接池上限，1–20，默认 `5` |
+| `DB_PREPARE` | 否 | 默认开启 Prepared Statements；接 PgBouncer 事务池时设为 `false` |
 | `PGLITE_DATA_DIR` | 否 | 本地 PGlite 目录，默认 `.data/pglite` |
 | `DISABLE_HSTS` | 否 | 默认不设置（开启 HSTS）；设为 `1` 关闭应用层 HSTS，适用于反向代理统一添加 HSTS 的场景 |
 | `CRON_SECRET` | 否 | 可选，定时推进记忆生命周期的接口密钥；不配置时接口返回 503 |
@@ -50,18 +52,39 @@ npm run dev
 
 至少填写 `APP_PASSWORD` 和 `AUTH_SECRET`；`REVIEW_DEEPSEEK_API_KEY`、`REVIEW_ASR_API_KEY` 不填也能启动，分别走兜底草稿和直接打字。本地不填 `DATABASE_URL`，数据保存在 `.data/pglite`。打开 `http://localhost:3000` 登录；演示页 `/demo` 免登录。
 
-## 2. 准备 Supabase Postgres
+## 2. 准备 PostgreSQL
 
-1. 在 [supabase.com](https://supabase.com) 新建项目，区域尽量靠近腾讯云服务器。
-2. 在 **Project Settings → Database → Connection string** 复制 Postgres 连接串。
-3. 保留 `sslmode=require`；如果连接串带 `pgbouncer=true` 或 `connection_limit=1`，手动删掉。应用运行时和迁移脚本都会自动清理这两个参数；如果用 `psql` 等外部工具连接，仍需手动去掉。
+数据库可以是服务器本机安装的 PostgreSQL，也可以是云托管实例；应用通过 `DATABASE_URL` 直连。
+
+1. 在服务器安装 PostgreSQL（以 Ubuntu 为例）：
+
+```bash
+sudo apt install postgresql
+sudo systemctl enable --now postgresql
+```
+
+2. 创建数据库和账号（示例，密码换成自己的）：
+
+```bash
+sudo -u postgres psql -c "CREATE USER work_summary WITH PASSWORD '<密码>';"
+sudo -u postgres psql -c "CREATE DATABASE work_summary OWNER work_summary;"
+```
+
+3. 在服务器 `.env` 填写连接串：
+
+```bash
+DATABASE_URL=postgresql://work_summary:<密码>@127.0.0.1:5432/work_summary
+```
+
+云托管连接串通常需要保留 `sslmode=require`。如果经 PgBouncer 事务池连接，额外设置 `DB_PREPARE=false`；连接池默认上限 5，可用 `DB_POOL_MAX`（1–20）调整。连接串里的 `pgbouncer=true`、`connection_limit` 会被应用和迁移脚本自动清理，用 `psql` 等外部工具连接时仍需手动去掉。
+
 4. 执行迁移：
 
 ```bash
 DATABASE_URL='postgresql://...' npm run db:migrate
 ```
 
-迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表，以及 Drizzle 的迁移历史。
+迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表，以及 Drizzle 的迁移历史；可用 `psql "$DATABASE_URL" -c '\dt'` 确认。
 
 本次升级包含 `drizzle/0004_serious_lord_hawal.sql`（`memories` 生命周期字段）。`npm run db:migrate` 会自动执行；存量记忆默认 `lifecycle=permanent`，不会被自动归档。如需对旧记忆做一次性分类：
 
@@ -201,10 +224,10 @@ ssh-keyscan -H <服务器域名或 IP>
 
 详细排错见 [faq.md](faq.md)。高频问题：
 
-- **生产环境报「必须配置 DATABASE_URL」**：服务器 `.env` 没配置或没生效；补上 Supabase 连接串后 `sudo systemctl restart work-summary`。
+- **生产环境报「必须配置 DATABASE_URL」**：服务器 `.env` 没配置或没生效；补上 PostgreSQL 连接串后 `sudo systemctl restart work-summary`。
 - **`unsupported startup parameter: pgbouncer`**：连接串混入 Prisma 专用参数；删掉 `pgbouncer=true` 和 `connection_limit=1`。应用运行时会自动清理，但迁移脚本和外部工具仍需手动处理。
-- **`relation does not exist` / 没有表**：迁移没跑成功，或 `DATABASE_URL` 指向了另一个 Supabase 项目。
+- **`relation does not exist` / 没有表**：迁移没跑成功，或 `DATABASE_URL` 指向了另一个数据库实例。
 - **GitHub Actions 部署失败**：检查四个 Secrets、CI 是否成功、服务器工作区是否干净、`git pull --ff-only` 是否冲突、`npm ci` 和 `npm run build` 是否成功、部署用户是否有免密 `systemctl restart` 权限。
 - **Nginx/Caddy 502 或超时**：先 `systemctl status work-summary`，再 `curl http://127.0.0.1:3000/login`；如果本机正常，检查反向代理 upstream 和超时配置。
 - **构建被 OOM 杀掉**：`scripts/deploy.sh` 默认 `--max-old-space-size=1536`；小内存服务器可调大或增加 swap。
-- **PGlite 初始化失败 / 数据库被锁**：同一时间只能有一个进程打开 PGlite；不要同时开多个 dev server 或在 dev 运行时迁移。生产请用 Supabase/Postgres。
+- **PGlite 初始化失败 / 数据库被锁**：同一时间只能有一个进程打开 PGlite；不要同时开多个 dev server 或在 dev 运行时迁移。生产请用 PostgreSQL。

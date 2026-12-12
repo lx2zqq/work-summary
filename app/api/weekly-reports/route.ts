@@ -41,13 +41,11 @@ export async function GET(request: Request) {
   const sourceEndDate = parsed.data.sourceEndDate ?? week.weekEnd;
 
   try {
-    // 严格串行，避免并发查询占满 Supabase 连接池
-    const report = await getWeeklyReport(week.weekStart);
-    const sourceReviews = await listReviewDatesInRange(
-      sourceStartDate,
-      sourceEndDate,
-    );
-    const students = await listActiveStudents();
+    const [report, sourceReviews, students] = await Promise.all([
+      getWeeklyReport(week.weekStart),
+      listReviewDatesInRange(sourceStartDate, sourceEndDate),
+      listActiveStudents(),
+    ]);
     const computedActiveStudentsByGrade =
       summarizeActiveStudentsByGrade(students);
 

@@ -26,12 +26,13 @@ export async function GET(request: Request) {
   const format = rawFormat === "md" ? "md" : "json";
 
   try {
-    // 串行读取，避免 Supabase 连接池在并发查询时卡住
-    const settings = await getSettings();
-    const students = await listStudents();
-    const memories = await listMemories(1000);
-    const stats = await getReviewStats();
-    const reviews = await listReviewsForExport();
+    const [settings, students, memories, stats, reviews] = await Promise.all([
+      getSettings(),
+      listStudents(),
+      listMemories(1000),
+      getReviewStats(),
+      listReviewsForExport(),
+    ]);
 
     // 复盘总数超过单次导出上限时，明确告知调用方数据被截断
     const truncated = stats.total > MAX_EXPORT_REVIEWS;

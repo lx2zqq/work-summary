@@ -77,7 +77,7 @@ type Props = {
   mode: Mode;
   /** 服务端传入今天，避免服务端与浏览器时区不同导致水合不一致 */
   today?: string;
-  /** live 模式首屏数据，由服务端串行查好 */
+  /** live 模式首屏数据，由服务端并发查好 */
   initialData?: WeeklyReportLoadResult;
   /** demo 模式使用演示 Provider 里的学员 */
   demoStudents?: Student[];

@@ -613,7 +613,7 @@ export async function listMemories(limit = 300): Promise<Memory[]> {
  * 惰性推进记忆生命周期，避免依赖外部定时任务：
  * 1. 阶段性记忆过期 → 进入 5 天待归档宽限期；
  * 2. 宽限期结束 → 自动软归档。
- * 两段串行执行，不并发占用 Supabase 连接。
+ * 两段串行执行，避免 PGlite 写锁竞争。
  */
 export async function syncMemoryLifecycle(
   now = new Date(),

@@ -13,9 +13,11 @@ export default async function StudentsPage() {
   // 查询之前先鉴权：layout 和 page 是并行渲染的，不能只依赖 layout
   await requireSession();
 
-  const students = await listStudents();
-  const memories = await listMemories();
-  const reviews = await listReviewSnippets();
+  const [students, memories, reviews] = await Promise.all([
+    listStudents(),
+    listMemories(),
+    listReviewSnippets(),
+  ]);
 
   return (
     <div className="space-y-4">

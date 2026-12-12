@@ -21,13 +21,14 @@ export default async function WeeklyPage() {
     new Date(`${today}T12:00:00+08:00`),
   );
 
-  // 严格串行查询，避免并发占用 Supabase 连接池
-  const report = await getWeeklyReport(defaultRange.weekStart);
-  const sourceReviews = await listReviewDatesInRange(
-    defaultRange.weekStart,
-    defaultRange.weekEnd,
-  );
-  const students = await listActiveStudents();
+  const [report, sourceReviews, students] = await Promise.all([
+    getWeeklyReport(defaultRange.weekStart),
+    listReviewDatesInRange(
+      defaultRange.weekStart,
+      defaultRange.weekEnd,
+    ),
+    listActiveStudents(),
+  ]);
   const computedActiveStudentsByGrade =
     summarizeActiveStudentsByGrade(students);
 

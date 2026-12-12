@@ -203,13 +203,13 @@ active ──(阶段性记忆过期)──▶ pending_archive ──(宽限期�
         │
         ▼
 GET /api/weekly-reports
-  │ 串行：weekly_reports → reviews 日期 → 在读学员
+  │ 并发：weekly_reports / reviews 日期 / 在读学员
   ▼
 编辑 / AI 生成
         │
         ▼
 POST /api/weekly-reports/generate
-  │ 串行：区间内日报 → 活跃长期记忆 → 在读学员
+  │ 先查区间内日报，再并发查活跃长期记忆 / 在读学员
   ▼
 lib/ai/weekly.ts（归纳 + extractJson + Zod + 一次重试）
   │ 程序统计的 activeStudentsByGrade 强制覆盖模型结果
@@ -226,13 +226,13 @@ upsert weekly_reports → PUT 保存 → Excel 导出
 **数据组装**
 
 - `GET /api/weekly-reports` 支持可选 `weekStart` 和自定义 `sourceStartDate` / `sourceEndDate`；未传时使用默认周次和整周。
-- 严格串行查询：周报记录 → 区间内日报日期 → 在读学员，返回 `report`、`sourceReviews`、`computedActiveStudentsByGrade`。
-- `POST /api/weekly-reports/generate` 严格串行查询日报正文、当前活跃的长期记忆和在读学员；区间内没有日报时返回 400，不调用模型。
+- 并发查询周报记录、区间内日报日期和在读学员，返回 `report`、`sourceReviews`、`computedActiveStudentsByGrade`。
+- `POST /api/weekly-reports/generate` 先查询日报正文，确认区间内有日报后再并发查询当前活跃的长期记忆和在读学员；没有日报时返回 400，不调用模型。
 - 自定义区间必须同时传开始和结束，开始不晚于结束，最长 14 天；不传时默认 `[weekStart, weekEnd]`。
 
 **前端状态**
 
-- live 首屏由 `app/(app)/weekly/page.tsx` 串行查好默认周数据，通过 `initialData` 传入，首屏不再发重复请求；切换周次时在表单区域显示柔和加载遮罩。
+- live 首屏由 `app/(app)/weekly/page.tsx` 并发查好默认周数据，通过 `initialData` 传入，首屏不再发重复请求；切换周次时在表单区域显示柔和加载遮罩。
 - AI 生成任务放在模块级 `weekly-generation-store`，按 `weekStart` 去重并保留 running / succeeded / failed 状态；切去其他页面不会取消请求，回来时会同步结果并提示。
 - live 导出用真实 GET 链接，demo 导出用隐藏表单 POST；两者都走 `Content-Disposition` 原生下载，不依赖 `blob:` URL，兼容微信内置浏览器。
 
@@ -299,8 +299,8 @@ upsert weekly_reports → PUT 保存 → Excel 导出
 **为什么不用 LangChain / LangGraph**
 当前流程是固定的三段状态机，追问轮次和输出结构都由代码控制。工具循环是 4 轮上限的简单 `while`，不需要引入编排框架；等出现多 Agent 协作或复杂分支规划时再考虑。
 
-**为什么用 PGlite + Supabase 双环境**
-本地开发不需要安装数据库，`npm install` 后即可跑；生产用 Supabase，数据独立于应用进程，重启或重新部署不会丢失。两套环境共用 Drizzle schema 和迁移。
+**为什么用 PGlite + PostgreSQL 双环境**
+本地开发不需要安装数据库，`npm install` 后即可跑；生产用独立 PostgreSQL（服务器本机或云托管），数据独立于应用进程，重启或重新部署不会丢失。两套环境共用 Drizzle schema 和迁移。生产通过 postgres.js 连接池直连，默认上限 5，可用 `DB_POOL_MAX` 调整；接 PgBouncer 事务池时设置 `DB_PREPARE=false` 关闭 Prepared Statements。
 
 **为什么 JSON mode 和工具调用同时用**
 两者可以共存：带 `tools` 的请求仍然传 `response_format: json_object`，前提是 prompt 里出现 "json" 字样（现在是「只输出 JSON」）。工具轮次和最终输出共用同一套 JSON 解析和 Zod 校验，不需要两套代码。

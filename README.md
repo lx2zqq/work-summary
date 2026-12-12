@@ -78,7 +78,7 @@ flowchart TD
 
 周次统一按 `Asia/Shanghai` 计算，周一到周日。**周一打开时默认定位上一周**，避免把还没过完的本周当成完整周；周二到周日默认本周。顶部可以切上一周 / 本周 / 下一周，也可以任选一天自动归一到所在自然周。右侧可以展开「自定义汇总日期范围」，用于周五收口或跨到周一补录，区间最长 14 天。
 
-生成时串行读取区间内日报、当前活跃的长期记忆和在读学员，先由程序统计各年级人数，再让模型只做归纳：严禁编造未出现的学生、数量或业务事件，日报没提到的请假/预警/停课/结课/扩科/新签/续费统一填「无」，没有求助填「暂无」，年级人数始终以程序统计为准。模型结果先做宽松 JSON 截取（兼容代码围栏、包装层和中文 key），再过 Zod 校验，首次失败静默重试一次；已有内容或人工修改时，重新生成会先弹确认框。AI 生成后自动保存，编辑后可直接导出；导出前如果有未保存修改，会先自动保存。界面只区分「未生成 / 有改动 / 已保存」，不再要求手动定稿。
+生成时先读取区间内日报，再并发读取当前活跃的长期记忆和在读学员，先由程序统计各年级人数，再让模型只做归纳：严禁编造未出现的学生、数量或业务事件，日报没提到的请假/预警/停课/结课/扩科/新签/续费统一填「无」，没有求助填「暂无」，年级人数始终以程序统计为准。模型结果先做宽松 JSON 截取（兼容代码围栏、包装层和中文 key），再过 Zod 校验，首次失败静默重试一次；已有内容或人工修改时，重新生成会先弹确认框。AI 生成后自动保存，编辑后可直接导出；导出前如果有未保存修改，会先自动保存。界面只区分「未生成 / 有改动 / 已保存」，不再要求手动定稿。
 
 导出走 `templates/weekly-report-template.xlsx`，用 `exceljs` 填充模板，保留宋体、边框和合并单元格；模板随仓库部署，缺失时导出会失败并在服务端日志里给出模板路径。接口包括 `GET /api/weekly-reports`（读取周次与来源日报）、`POST /api/weekly-reports/generate`（生成并落库）、`PUT /api/weekly-reports/[weekStart]`（保存编辑）、`GET /api/weekly-reports/[weekStart]/export`（导出），演示导出走 `POST /api/demo/weekly-export`。`/weekly` 是正式工作台，`/demo/weekly` 用内存样例演示同样的切周、模拟生成、编辑、复制和真实 `.xlsx` 导出。接口细节与单元格映射见 [docs/architecture.md](docs/architecture.md)。
 
@@ -116,11 +116,11 @@ npm run eval:ai   # 在线：真实模型生成 + 规则检查，可选 LLM judg
 | --- | --- |
 | 前端 | Next.js 16 App Router、React 19、TypeScript、Tailwind CSS 4 |
 | 后端 | Route Handlers、Zod、OpenAI SDK |
-| 数据 | Drizzle ORM；本地 PGlite，生产 Supabase Postgres |
+| 数据 | Drizzle ORM；本地 PGlite，生产 PostgreSQL（本机自建或云托管） |
 | 模型 | DeepSeek OpenAI 兼容接口，默认 `deepseek-flash` |
 | 导出 | `exceljs` 填充 Excel 模板，保留宋体、边框和合并单元格 |
 | 语音 | Web Speech API + SiliconFlow SenseVoiceSmall |
-| 测试与部署 | Vitest（35 个测试文件 / 410 条用例）、Playwright 验证脚本；腾讯云轻量服务器 + GitHub Actions CI/CD + Supabase |
+| 测试与部署 | Vitest（37 个测试文件 / 461 条用例）、Playwright 验证脚本；腾讯云轻量服务器 + GitHub Actions CI/CD + PostgreSQL |
 
 ```bash
 npm install
@@ -133,9 +133,9 @@ npm run dev
 
 ## 部署
 
-生产环境部署在腾讯云轻量服务器：Node.js 常驻 + systemd，Nginx/Caddy 反向代理，Supabase 提供 Postgres。
+生产环境部署在腾讯云轻量服务器：Node.js 常驻 + systemd，Nginx/Caddy 反向代理，PostgreSQL 提供数据存储（服务器本机直连或云托管）。
 
-`main` 分支每次推送都会先执行 GitHub Actions `CI`（`lint` → `typecheck` → 410 条 Vitest 单测 → 离线 `eval` → `build`），全部通过后由 `Deploy production` 工作流按对应提交 SHA 自动通过 SSH 执行 `scripts/deploy.sh`：拉取代码 → `npm ci` → `npm run db:migrate` → `npm run build` → 重启 systemd 服务 → 检查 `/login`。仓库 Secrets 需要配置 `SERVER_HOST`、`SERVER_USER`、`SERVER_SSH_KEY`、`SSH_KNOWN_HOSTS`；服务器环境变量按 `.env.example` 配置。HSTS 默认开启，如果由 Nginx/Caddy 统一添加，可设置 `DISABLE_HSTS=1` 关闭应用层重复头。
+`main` 分支每次推送都会先执行 GitHub Actions `CI`（`lint` → `typecheck` → 461 条 Vitest 单测 → 离线 `eval` → `build`），全部通过后由 `Deploy production` 工作流按对应提交 SHA 自动通过 SSH 执行 `scripts/deploy.sh`：拉取代码 → `npm ci` → `npm run db:migrate` → `npm run build` → 重启 systemd 服务 → 检查 `/login`。仓库 Secrets 需要配置 `SERVER_HOST`、`SERVER_USER`、`SERVER_SSH_KEY`、`SSH_KNOWN_HOSTS`；服务器环境变量按 `.env.example` 配置。HSTS 默认开启，如果由 Nginx/Caddy 统一添加，可设置 `DISABLE_HSTS=1` 关闭应用层重复头。
 
 <details>
 <summary>目录结构</summary>
@@ -150,7 +150,7 @@ eval/             评测数据集与基线
 drizzle/          迁移 SQL
 scripts/          迁移、评测、统计、UI 验证脚本
 templates/        周报 Excel 模板
-tests/            Vitest 单元测试（35 个文件 / 410 条用例）
+tests/            Vitest 单元测试（37 个文件 / 461 条用例）
 docs/             架构、评测、部署、FAQ
 ```
 
@@ -170,7 +170,9 @@ docs/             架构、评测、部署、FAQ
 | `REVIEW_ASR_MODEL` | 否 | 默认 `FunAudioLLM/SenseVoiceSmall` |
 | `APP_PASSWORD` | 是 | 访问密码 |
 | `AUTH_SECRET` | 是 | Cookie 签名密钥，至少 32 字节 |
-| `DATABASE_URL` | 生产必填 | Supabase 连接串；本地留空用 PGlite |
+| `DATABASE_URL` | 生产必填 | PostgreSQL 连接串（本机自建或云托管）；本地留空用 PGlite |
+| `DB_POOL_MAX` | 否 | 连接池上限，1–20，默认 `5` |
+| `DB_PREPARE` | 否 | 默认开启 Prepared Statements；接 PgBouncer 事务池时设为 `false` |
 | `PGLITE_DATA_DIR` | 否 | 本地 PGlite 目录，默认 `.data/pglite` |
 | `DISABLE_HSTS` | 否 | 仅无 HTTPS 调试时设为 `1`，关闭应用层 HSTS |
 | `CRON_SECRET` | 否 | 可选，定时推进记忆生命周期的接口密钥；不配置时接口返回 503 |
@@ -212,7 +214,7 @@ docs/             架构、评测、部署、FAQ
 
 - [架构说明](docs/architecture.md)：状态机、工具循环、可靠性设计
 - [评测说明](docs/eval.md)：数据集、指标定义、历史结果
-- [部署指南](docs/deploy.md)：Supabase + 腾讯云轻量服务器 + GitHub Actions
+- [部署指南](docs/deploy.md)：PostgreSQL + 腾讯云轻量服务器 + GitHub Actions
 - [常见问题](docs/faq.md)：配置、部署与使用
 
 ## License
