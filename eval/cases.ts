@@ -89,7 +89,7 @@ export function buildEvalContext(item: EvalCase): PromptContext {
     currentDraft: item.currentDraft,
     round:
       item.mode === "questions" ? 0 : MAX_FOLLOW_UP_ROUNDS,
-    // 改文风不走工具，其余用例都按工具模式评测
+    // 调整详略不走工具，其余用例都按工具模式评测
     toolsEnabled: item.mode !== "restyle",
   };
 }
@@ -627,7 +627,7 @@ export const EVAL_CASES: EvalCase[] = [
     },
   },
 
-  // ---------- 改文风 ----------
+  // ---------- 调整详略 ----------
   {
     id: "style-001",
     tags: ["style", "restyle", "detailed"],

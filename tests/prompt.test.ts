@@ -51,7 +51,7 @@ describe("buildPromptMessages", () => {
     expect(user?.content).toContain("questions 必须为空数组");
   });
 
-  it("追问模式包含多选和 notes 规则，且不包含最终文风示例", () => {
+  it("追问模式包含多选和 notes 规则，且不包含最终详略示例", () => {
     const [system] = buildPromptMessages(BASE);
 
     expect(system?.content).toContain("multiple");
@@ -60,14 +60,14 @@ describe("buildPromptMessages", () => {
     expect(system?.content).not.toContain("【示例：简洁版】");
   });
 
-  it("最终模式包含文风和最终示例，不包含追问规则", () => {
+  it("最终模式包含详略和最终示例，不包含追问规则", () => {
     const [system] = buildPromptMessages({
       ...BASE,
       mode: "final",
       round: MAX_FOLLOW_UP_ROUNDS,
     });
 
-    expect(system?.content).toContain("【文风】");
+    expect(system?.content).toContain("【详略】");
     expect(system?.content).toContain("【示例：简洁版】");
     expect(system?.content).not.toContain("【追问规则】");
   });
@@ -94,7 +94,7 @@ describe("buildPromptMessages", () => {
     );
   });
 
-  it("改文风模式不注入长期记忆", () => {
+  it("改详略模式不注入长期记忆", () => {
     const draft = {
       ...emptyDraft(),
       sections: {
@@ -211,14 +211,14 @@ describe("buildPromptMessages", () => {
     expect(restyleContent).toContain("这样第二次核对就能直接看结果");
   });
 
-  it("改文风示例包含日常复盘的温和优化对比", () => {
+  it("改详略示例包含日常复盘的温和优化对比", () => {
     const [system] = buildPromptMessages({
       ...BASE,
       mode: "restyle",
       currentDraft: emptyDraft(),
     });
 
-    expect(system?.content).toContain("【日常工作复盘的文风对比】");
+    expect(system?.content).toContain("【日常工作复盘的详略对比】");
     expect(system?.content).toContain("下次跟进作业前");
   });
 
@@ -319,7 +319,7 @@ describe("buildPromptMessages", () => {
     expect(system?.content).not.toContain("【可用工具】");
   });
 
-  it("改文风模式即使开着工具也不包含工具说明", () => {
+  it("改详略模式即使开着工具也不包含工具说明", () => {
     const draft = {
       ...emptyDraft(),
       sections: {
@@ -338,7 +338,7 @@ describe("buildPromptMessages", () => {
     expect(system?.content).not.toContain("【可用工具】");
   });
 
-  it("改文风模式只以当前草稿为底稿，不重新提取流水账", () => {
+  it("改详略模式只以当前草稿为底稿，不重新提取流水账", () => {
     const draft = {
       ...emptyDraft(),
       sections: {
@@ -354,7 +354,7 @@ describe("buildPromptMessages", () => {
       currentDraft: draft,
     });
 
-    expect(system?.content).toContain("只改文风");
+    expect(system?.content).toContain("只改详略");
     expect(system?.content).toContain("保留所有栏目");
     expect(system?.content).toContain("条目数量");
     expect(system?.content).toContain("不要原样照抄");
@@ -415,17 +415,17 @@ describe("restyle 模式", () => {
 
   it("缺少当前草稿时直接报错", () => {
     expect(() => buildPromptMessages({ ...BASE, mode: "restyle" })).toThrow(
-      "改文风需要当前草稿",
+      "切换详略需要当前草稿",
     );
   });
 
-  it("只带草稿和目标文风，不带日期与轮次", () => {
+  it("只带草稿和目标详略，不带日期与轮次", () => {
     const [system, user] = buildPromptMessages(RESTYLE_BASE);
 
-    expect(system?.content).toContain("只改文风");
+    expect(system?.content).toContain("只改详略");
     expect(system?.content).not.toContain("今天日期");
     expect(user?.content).not.toContain("今天日期");
     expect(user?.content).not.toContain("轮追问");
-    expect(user?.content).toContain("【目标文风】");
+    expect(user?.content).toContain("【目标详略】");
   });
 });

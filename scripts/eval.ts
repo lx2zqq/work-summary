@@ -169,7 +169,7 @@ function checkPrompts(
       .map((message) => message.content)
       .join("\n\n");
 
-    // 改文风只带当前草稿，不带流水账，这是刻意设计
+    // 调整详略只带当前草稿，不带流水账，这是刻意设计
     if (item.mode !== "restyle" && !prompt.includes(item.rawInput)) {
       issues.push("prompt 缺少流水账");
     }
@@ -205,7 +205,7 @@ function checkPrompts(
     ) {
       issues.push("final 提示词不完整");
     }
-    if (item.mode === "restyle" && !prompt.includes("只改文风")) {
+    if (item.mode === "restyle" && !prompt.includes("只改详略")) {
       issues.push("restyle 提示词不完整");
     }
 
@@ -504,7 +504,7 @@ async function runAi(
           rawInput: item.rawInput,
           answers: item.answers ?? [],
           beforeDraft: item.currentDraft,
-          // 改文风不走工具，传 undefined 表示跳过工具检查
+          // 调整详略不走工具，传 undefined 表示跳过工具检查
           toolCallNames: item.mode === "restyle" ? undefined : toolCallNames,
           studentNames: item.studentNames,
         });

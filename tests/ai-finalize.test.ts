@@ -61,7 +61,7 @@ describe("finalizeDraft 安全检查", () => {
     expect(result.dailyPhrase).toBe(phrase);
   });
 
-  it("改文风时保留已有固定话术", () => {
+  it("改详略时保留已有固定话术", () => {
     const phrase =
       "临近期中，今天重点跟进了复习和错题订正情况。后续继续做好学情跟踪，及时同步家长。";
     const current = normalizeDraft({
@@ -86,7 +86,7 @@ describe("finalizeDraft 安全检查", () => {
     ).toThrow("没有生成有效正文");
   });
 
-  it("改文风条目数不一致时抛错", () => {
+  it("改详略条目数不一致时抛错", () => {
     const current = normalizeDraft({
       sections: { xueqing: ["林小满：完成作业。"] },
     });
@@ -99,7 +99,7 @@ describe("finalizeDraft 安全检查", () => {
           currentDraft: current,
         }),
       ),
-    ).toThrow("改文风结果不完整");
+    ).toThrow("调整详略结果不完整");
   });
 
   it("最终稿漏栏目时用当前草稿补齐", () => {

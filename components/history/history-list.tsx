@@ -36,6 +36,15 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** 筛选生效时临时展开所有匹配月份；清除筛选后恢复用户手动收起的状态 */
+export function isMonthCollapsed(
+  month: string,
+  collapsedMonths: Set<string>,
+  filtering: boolean,
+): boolean {
+  return !filtering && collapsedMonths.has(month);
+}
+
 /** 搜索词在摘要里柔和高亮，保留原文本给屏幕阅读器 */
 function highlightKeyword(text: string, keyword: string) {
   const needle = keyword.trim();
@@ -79,6 +88,9 @@ export function HistoryList({
   const [query, setQuery] = useState("");
   const [studentId, setStudentId] = useState("");
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [collapsedMonths, setCollapsedMonths] = useState<Set<string>>(
     () => new Set(),
   );
   const [deleteTarget, setDeleteTarget] = useState<ReviewListItem | null>(
@@ -160,6 +172,15 @@ export function HistoryList({
       const next = new Set(previous);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleMonth(month: string) {
+    setCollapsedMonths((previous) => {
+      const next = new Set(previous);
+      if (next.has(month)) next.delete(month);
+      else next.add(month);
       return next;
     });
   }
@@ -345,18 +366,43 @@ export function HistoryList({
         <div className="space-y-7">
           {groups.map(([month, monthItems]) => (
             <section key={month} className="space-y-3">
-              <div className="sticky top-16 z-20 -mx-1 flex items-center gap-3 bg-cream/90 px-1 py-1 backdrop-blur-sm">
-                <MonthText
-                  month={month}
-                  className="text-sm font-medium text-ink"
-                />
-                <span className="h-px flex-1 bg-line/80" />
-                <span className="text-[11px] text-ink-soft">
-                  {monthItems.length} 篇
-                </span>
+              <div className="sticky top-16 z-20 -mx-1 bg-cream/90 px-1 py-1 backdrop-blur-sm">
+                <button
+                  type="button"
+                  onClick={() => toggleMonth(month)}
+                  aria-expanded={
+                    !isMonthCollapsed(month, collapsedMonths, filtering)
+                  }
+                  aria-controls={`history-month-${month}`}
+                  className="flex w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                >
+                  <MonthText
+                    month={month}
+                    className="text-sm font-medium text-ink"
+                  />
+                  <span className="h-px flex-1 bg-line/80" />
+                  <span className="flex items-center gap-1 text-[11px] text-ink-soft">
+                    {monthItems.length} 篇
+                    <ChevronDown
+                      aria-hidden
+                      className={cn(
+                        "h-3.5 w-3.5 transition-transform",
+                        isMonthCollapsed(month, collapsedMonths, filtering) &&
+                          "-rotate-90",
+                      )}
+                    />
+                  </span>
+                </button>
               </div>
 
-              <div className="space-y-3">
+              <div
+                id={`history-month-${month}`}
+                className={cn(
+                  "space-y-3",
+                  isMonthCollapsed(month, collapsedMonths, filtering) &&
+                    "hidden",
+                )}
+              >
                 {monthItems.map((item, index) => {
                   const mentioned = matchStudents(
                     item.finalText,

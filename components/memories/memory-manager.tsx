@@ -26,7 +26,9 @@ import {
   formatMemoryImportance,
   formatMemoryRemaining,
   memorySortDate,
+  resolveMemorySortMode,
   sortMemoriesByTime,
+  type MemorySortMode,
 } from "@/lib/memory";
 import {
   getCategoriesForScope,
@@ -120,7 +122,7 @@ const SCOPE_FILTER_OPTIONS: Array<{ value: ScopeFilter; label: string }> = [
   { value: "general", label: "通用" },
 ];
 
-type SortMode = "group" | "newest" | "oldest";
+type SortMode = MemorySortMode;
 
 const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
   { value: "group", label: "按学生分组" },
@@ -406,12 +408,19 @@ export function MemoryManager({
 
   const groups = useMemo(() => groupMemories(filtered), [filtered]);
 
+  // 「通用」下没有学生可分组，展示态回退为最新优先，但不覆盖原 sortMode
+  const activeSortMode = resolveMemorySortMode(scope, sortMode);
+  const sortOptions =
+    scope === "general"
+      ? SORT_OPTIONS.filter((option) => option.value !== "group")
+      : SORT_OPTIONS;
+
   const timeline = useMemo(
     () =>
-      sortMode === "group"
+      activeSortMode === "group"
         ? []
-        : sortMemoriesByTime(filtered, sortMode),
-    [filtered, sortMode],
+        : sortMemoriesByTime(filtered, activeSortMode),
+    [filtered, activeSortMode],
   );
 
   const visibleCount = visibleMemories.length;
@@ -873,14 +882,14 @@ export function MemoryManager({
               ) : null}
 
               <Select
-                value={sortMode}
+                value={activeSortMode}
                 onChange={(event) =>
                   setSortMode(event.target.value as SortMode)
                 }
                 className="h-9 w-28 shrink-0 text-xs"
                 aria-label="记忆排序"
               >
-                {SORT_OPTIONS.map((option) => (
+                {sortOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -971,7 +980,7 @@ export function MemoryManager({
             清除筛选
           </Button>
         </div>
-      ) : sortMode === "group" ? (
+      ) : activeSortMode === "group" ? (
         <div className="space-y-4">
           {groups.students.length > 0 ? (
             <section className="space-y-3">

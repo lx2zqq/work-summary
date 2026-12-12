@@ -104,7 +104,7 @@ describe("runChecks", () => {
     expect(failedNames(checks)).toContain("追问质量");
   });
 
-  it("改文风条目数变化时失败", () => {
+  it("改详略条目数变化时失败", () => {
     const before = draft({
       xueqing: [
         "林小满：完成今日作业，错题已讲解并整理，后续持续关注。",
@@ -125,7 +125,7 @@ describe("runChecks", () => {
     expect(failedNames(checks)).toContain("详细版更长");
   });
 
-  it("改文风保持条目数且更长时通过", () => {
+  it("改详略保持条目数且更长时通过", () => {
     const before = draft({ xueqing: ["林小满：完成作业。"] });
     const after = draft({
       xueqing: [

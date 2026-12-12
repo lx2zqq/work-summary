@@ -54,6 +54,7 @@ export function DemoWorkspace() {
     workspace,
     setWorkspace,
     memoryStore,
+    updateSettings,
     addDemoReview,
   } = useDemo();
 
@@ -118,6 +119,9 @@ export function DemoWorkspace() {
   }
 
   function handleStyleChange(next: ReviewStyle) {
+    // 演示模式只改内存设置，后续新建复盘沿用这次选择
+    void updateSettings({ defaultStyle: next });
+
     if (stage === "draft") {
       setWorkspace({ style: next, draft: presetDraft(next) });
       return;

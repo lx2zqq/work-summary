@@ -515,7 +515,7 @@ export function RawInputCard({
               ]}
               value={style}
               onChange={onStyleChange}
-              ariaLabel="文风"
+              ariaLabel="详略"
             />
           </div>
 

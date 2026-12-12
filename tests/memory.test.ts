@@ -15,6 +15,7 @@ import {
   memorySortDate,
   normalizeMemoryText,
   resolveMemoryExpiry,
+  resolveMemorySortMode,
   resolveMemoryStudent,
   selectMemoriesForPrompt,
   selectUpcomingFollowUpMemories,
@@ -617,6 +618,22 @@ describe("sortMemoriesByTime", () => {
     sortMemoriesByTime(memories, "newest");
 
     expect(memories.map((item) => item.id)).toEqual(before);
+  });
+});
+
+describe("resolveMemorySortMode", () => {
+  it("通用范围把分组回退为最新优先", () => {
+    expect(resolveMemorySortMode("general", "group")).toBe("newest");
+  });
+
+  it("通用范围保留用户主动选择的时间排序", () => {
+    expect(resolveMemorySortMode("general", "oldest")).toBe("oldest");
+    expect(resolveMemorySortMode("general", "newest")).toBe("newest");
+  });
+
+  it("全部和学生范围保持原排序，切回后能恢复分组", () => {
+    expect(resolveMemorySortMode("all", "group")).toBe("group");
+    expect(resolveMemorySortMode("student", "group")).toBe("group");
   });
 });
 

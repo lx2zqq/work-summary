@@ -85,7 +85,7 @@ export const generateRequestSchema = z.object({
 }).refine(
   (value) => value.mode !== "restyle" || Boolean(value.currentDraft),
   {
-    message: "切换文风需要当前草稿",
+    message: "切换详略需要当前草稿",
     path: ["currentDraft"],
   },
 );

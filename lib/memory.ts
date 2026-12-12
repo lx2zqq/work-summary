@@ -162,6 +162,19 @@ export function memorySortDate(
   return todayISO(created);
 }
 
+export type MemorySortMode = "group" | "newest" | "oldest";
+
+/**
+ * 「通用」范围下没有学生可分组，展示态回退为最新优先；
+ * sortMode 本身不变，切回全部/学生时仍能恢复原来的分组选择。
+ */
+export function resolveMemorySortMode(
+  scope: "all" | MemoryScope,
+  sortMode: MemorySortMode,
+): MemorySortMode {
+  return scope === "general" && sortMode === "group" ? "newest" : sortMode;
+}
+
 /** 按展示日期排序，同一天再按最后更新时间排序；不修改原数组 */
 export function sortMemoriesByTime(
   memories: Memory[],

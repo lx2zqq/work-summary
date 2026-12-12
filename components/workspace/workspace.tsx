@@ -100,6 +100,15 @@ type Props = {
   initialFollowUpMemories: Memory[];
 };
 
+/** 切换详略后静默记住偏好，失败不打扰用户 */
+function rememberDefaultStyle(style: ReviewStyle): void {
+  void fetch("/api/settings", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ defaultStyle: style }),
+  }).catch(() => {});
+}
+
 export function Workspace({
   initialDate,
   initialReview,
@@ -198,6 +207,8 @@ export function Workspace({
     lastTriggeredSignature: null,
   });
   const pendingMemoryLockRef = useRef(false);
+  // 设置页不再提供默认详略，切换后在本会话内立即作为空白日期的默认值
+  const defaultStyleRef = useRef(initialSettings.defaultStyle);
   const dateRef = useRef(date);
   const mountedRef = useRef(false);
   const pageUnloadingRef = useRef(false);
@@ -418,7 +429,7 @@ export function Workspace({
     (review: ReviewRecord | null) => {
       setRawInput(review?.rawInput ?? "");
       setDraft(review ? normalizeDraft(review.draft) : emptyDraft());
-      setStyle(review?.style ?? initialSettings.defaultStyle);
+      setStyle(review?.style ?? defaultStyleRef.current);
       setConversation(review?.conversation ?? []);
       setRound(review?.round ?? 0);
       setRawBaseline((review?.rawInput ?? "").trim());
@@ -436,7 +447,6 @@ export function Workspace({
       );
     },
     [
-      initialSettings.defaultStyle,
       savedAtRef,
       editRevisionRef,
       setSavedAt,
@@ -799,6 +809,9 @@ export function Workspace({
   const handleStyleChange = useCallback(
     (nextStyle: ReviewStyle) => {
       if (nextStyle === style || loading) return;
+
+      defaultStyleRef.current = nextStyle;
+      rememberDefaultStyle(nextStyle);
 
       if (questioning || !hasDraftContent(draft) || !rawInput.trim()) {
         setStyle(nextStyle);

@@ -419,7 +419,7 @@ export function finalizeDraft(
     };
   }
 
-  // 改文风不允许增删条目。模型漏栏目时宁可保留原稿，也不接受残缺结果。
+  // 调整详略不允许增删条目。模型漏栏目时宁可保留原稿，也不接受残缺结果。
   if (context.mode === "restyle") {
     const countsMatch =
       current !== undefined &&
@@ -430,12 +430,12 @@ export function finalizeDraft(
 
     if (!countsMatch) {
       throw new AiError(
-        "改文风结果不完整，已保留原稿，请稍后重试",
+        "调整详略结果不完整，已保留原稿，请稍后重试",
         "output",
       );
     }
 
-    // 改文风只改正文，固定话术保持原样
+    // 调整详略只改正文，固定话术保持原样
     return {
       ...normalized,
       dailyPhrase: current?.dailyPhrase ?? normalized.dailyPhrase,

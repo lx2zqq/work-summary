@@ -146,13 +146,13 @@ const FINAL_RULES = `【最终稿规则】
 - 不确定或缺失的细节直接省略，不要用“待确认”“待补充”“未提供”等占位词写进 sections。
 - notes 最多 3 条，只放无法写进正文的提醒。`;
 
-const RESTYLE_RULES = `【改文风规则】
-- 本次只改文风，不是重新提取内容。必须以【当前草稿】为唯一底稿。
+const RESTYLE_RULES = `【改详略规则】
+- 本次只改详略，不是重新提取内容。必须以【当前草稿】为唯一底稿。
 - 保留所有栏目、每个栏目的条目数量、顺序、事实和用户修改；不要新增、删除、合并条目。
 - 只改写每条的文字表达和详略；不得添加当前草稿里没有的事实。
 - 简洁版：压缩每条到约 15-50 个汉字，突出动作和结果。
 - 详细版：展开每条到约 40-100 个汉字，补充对象、动作、结果/后续关注，但不得编造。
-- 不要原样照抄当前草稿；必须让用户能看出文风变化。
+- 不要原样照抄当前草稿；必须让用户能看出详略变化。
 - 五个核心栏目的空数组继续保持空数组。
 - 只输出 sections 和 notes，不要输出其他字段。`;
 
@@ -182,12 +182,12 @@ const TOOL_QUESTION_RULES = `【工具追问规则】
 - 如果记忆里该学生有未完成事项（例如待反馈家长、待跟进续费、待订正），必须围绕该事项生成问题。
 - 不要为了用工具而调用。今天没提到任何学生、也没有历史相关表述时，直接生成问题。`;
 
-const RESTYLE_EXAMPLES = `【文风对比示例】
+const RESTYLE_EXAMPLES = `【详略对比示例】
 当前草稿：林小满：完成数学作业，错题讲解了两道，妈妈微信问过情况。
 简洁版：林小满：完成今日数学作业，错题已讲解，家长微信询问已回复。
 详细版：林小满今日数学作业已经完成，错题讲解了两道；妈妈在微信询问作业情况，已作回复。
 
-【日常工作复盘的文风对比】
+【日常工作复盘的详略对比】
 当前草稿：下次跟进作业时提前约好订正检查时间。
 简洁版：下次跟进作业前，先约好订正检查时间。
 详细版：下次跟进作业时，可以提前把订正检查的时间约好，讲完当天先确认一次，第二天再核对一遍，这样第二次核对就能直接看结果。`;
@@ -249,12 +249,12 @@ function buildSystemPrompt(context: PromptContext): string {
   const isQuestions = context.mode === "questions";
   const isRestyle = context.mode === "restyle";
 
-  // 改文风以当前草稿为唯一底稿，没有草稿就无法生成有效结果
+  // 调整详略以当前草稿为唯一底稿，没有草稿就无法生成有效结果
   if (isRestyle && !context.currentDraft) {
-    throw new Error("改文风需要当前草稿");
+    throw new Error("切换详略需要当前草稿");
   }
 
-  // 改文风只改措辞，不需要外部数据，永远不走工具
+  // 调整详略只改措辞，不需要外部数据，永远不走工具
   const usesTools = context.toolsEnabled === true && !isRestyle;
   const outputSchema = isQuestions
     ? OUTPUT_SCHEMA_QUESTIONS
@@ -270,8 +270,8 @@ ${QUESTION_RULES}
 ${usesTools ? `\n${TOOL_QUESTION_RULES}\n` : ""}
 ${QUESTION_EXAMPLES}`
     : isRestyle
-      ? `【本次任务：只改文风】
-用户已经有一份最终稿，现在只想切换文风。不要重新提取流水账，也不要把当前草稿改写成新的内容。
+      ? `【本次任务：只改详略】
+用户已经有一份最终稿，现在只想切换详略。不要重新提取流水账，也不要把当前草稿改写成新的内容。
 
 ${RESTYLE_RULES}
 
@@ -289,10 +289,10 @@ ${FINAL_EXAMPLES}`;
 
   const styleBlock = isQuestions
     ? ""
-    : `【文风】
-当前文风：${STYLE_LABEL[context.style]}
+    : `【详略】
+当前详略：${STYLE_LABEL[context.style]}
 ${STYLE_RULES[context.style]}
-- 无论哪种文风，都不要添加事实，不要写“我”字开头，不要使用 Markdown 符号。`;
+- 无论哪种详略，都不要添加事实，不要写“我”字开头，不要使用 Markdown 符号。`;
 
   const settingsBlock =
     context.mode === "final"
@@ -321,7 +321,7 @@ ${formatRecentReviews(context.recentReviews)}`
       ? MEMORY_USAGE_RULES
       : "";
 
-  // 改文风不依赖日期、名单和历史，避免无关上下文干扰改写
+  // 调整详略不依赖日期、名单和历史，避免无关上下文干扰改写
   const contextBlock = isRestyle
     ? ""
     : [
@@ -340,7 +340,7 @@ ${formatRecentReviews(context.recentReviews)}`
 2. 不要因为学生名单里有某个学生，就把 TA 写进今天的复盘。名单只用于确认身份和补充年级/科目信息。
 3. ${
       isRestyle
-        ? "不确定的信息宁可留空，也不要猜；改文风时不要新增内容。"
+        ? "不确定的信息宁可留空，也不要猜；调整详略时不要新增内容。"
         : usesTools
           ? "不确定 student、记忆或历史信息时先调用工具查询；查不到再留空或生成追问，绝不能猜。"
           : "不确定的信息宁可留空并生成追问，也不要猜。"
@@ -361,7 +361,7 @@ function buildUserPrompt(context: PromptContext): string {
   if (context.mode === "restyle") {
     return [
       `【当前草稿】\n${JSON.stringify(context.currentDraft ?? {}, null, 2)}`,
-      `【目标文风】${STYLE_LABEL[context.style]}`,
+      `【目标详略】${STYLE_LABEL[context.style]}`,
       "请只输出重写后的 sections 和 notes。保留所有栏目、条目数量、顺序、事实和用户修改；只改文字表达和详略。不要输出 JSON 以外的内容。",
     ].join("\n\n");
   }

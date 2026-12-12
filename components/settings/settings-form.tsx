@@ -8,14 +8,12 @@ import { toast } from "sonner";
 import { DataBackup } from "@/components/settings/data-backup";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
-import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { todayISO } from "@/lib/date";
 import { resetGenerationStore } from "@/lib/generation-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
-import type { AppSettings, ReviewStyle } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import type { AppSettings } from "@/lib/types";
 
 /** 演示模式用内存实现；生产不传，走接口 */
 export type SettingsStore = {
@@ -123,10 +121,6 @@ export function SettingsForm({
     void update({ [key]: checked } as Partial<AppSettings>);
   }
 
-  function changeDefaultStyle(style: ReviewStyle) {
-    void update({ defaultStyle: style });
-  }
-
   async function handleLogout() {
     setLoggingOut(true);
 
@@ -193,27 +187,6 @@ export function SettingsForm({
                 </div>
               </div>
             ))}
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3 border-t border-line/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm font-medium text-ink">默认文风</div>
-            <div
-              className={cn(
-                "shrink-0",
-                pendingKey !== null && "pointer-events-none opacity-50",
-              )}
-            >
-              <Segmented
-                options={[
-                  { value: "concise", label: "简洁" },
-                  { value: "detailed", label: "详细" },
-                ]}
-                value={settings.defaultStyle}
-                onChange={changeDefaultStyle}
-                disabled={pendingKey !== null}
-                ariaLabel="默认文风"
-              />
-            </div>
           </div>
 
           {pendingKey ? (

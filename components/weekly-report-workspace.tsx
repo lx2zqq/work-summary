@@ -1161,7 +1161,7 @@ export function WeeklyReportWorkspace({
           {sourceReviews.length === 0 ? (
             <div className="flex items-start gap-2 border-t border-line/60 bg-cream/60 px-3 py-2 text-xs leading-relaxed text-ink-soft sm:px-4">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand/70" />
-              <span>这一周还没有日报，AI 生成暂不可用。</span>
+              <span>这一周还没有日报，暂无法生成周报。</span>
             </div>
           ) : null}
 
@@ -1416,7 +1416,7 @@ export function WeeklyReportWorkspace({
                   onClick={requestGenerate}
                 >
                   <Sparkles className="h-4 w-4" />
-                  {report || hasContent ? "重新生成周报" : "AI 生成周报"}
+                  {report || hasContent ? "重新生成周报" : "生成周报"}
                 </Button>
                 {isGenerating || generationRunning || sourceError ? (
                   <p

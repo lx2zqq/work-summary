@@ -24,7 +24,7 @@ export type EvalExpect = {
   requireQuestionMentions?: string[];
   questionMustHaveOptions?: boolean;
   noPlaceholders?: boolean;
-  /** 改文风前后条目数必须一致 */
+  /** 调整详略前后条目数必须一致 */
   sameItemCount?: boolean;
   /** 详细版字数必须大于改前 */
   detailedMustBeLonger?: boolean;
@@ -317,7 +317,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
     );
   }
 
-  // 7. 改文风约束
+  // 7. 调整详略约束
   if (mode === "restyle" && input.beforeDraft) {
     if (expect.sameItemCount) {
       const before = countItems(input.beforeDraft);

@@ -79,6 +79,10 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+function styleSwitchMessage(style: ReviewStyle): string {
+  return style === "concise" ? "已切换为简洁版" : "已切换为详细版";
+}
+
 class GenerationRequestError extends Error {
   constructor(
     public readonly jobId: string,
@@ -105,7 +109,7 @@ async function fetchReviewByDate(
 }
 
 /**
- * 生成层：追问 / 成稿 / 换文风、
+ * 生成层：追问 / 成稿 / 切换详略、
  * generation-store 同步与刷新后的中断恢复。
  */
 export function useReviewGeneration({
@@ -346,7 +350,7 @@ export function useReviewGeneration({
         }
 
         if (job.mode === "restyle") {
-          toast.success("文风已切换");
+          toast.success(styleSwitchMessage(job.style));
         } else if (job.mode === "final") {
           toast.success("整理好了");
         }
@@ -661,7 +665,11 @@ export function useReviewGeneration({
           setActiveTab("preview");
           setLoadingKind(null);
 
-          toast.success(config.restyle ? "文风已切换" : "整理好了");
+          toast.success(
+            config.restyle
+              ? styleSwitchMessage(config.style)
+              : "整理好了",
+          );
 
           // 服务端已经把结果落库，不再重复保存
           if (data.savedAt) {
