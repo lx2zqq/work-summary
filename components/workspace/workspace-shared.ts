@@ -1,9 +1,4 @@
-import type {
-  MemoryPromptItem,
-  QAPair,
-  ReviewDraft,
-  ReviewStyle,
-} from "@/lib/types";
+import type { QAPair, ReviewDraft, ReviewStyle } from "@/lib/types";
 
 export type LoadingKind = "questions" | "final" | "date" | null;
 
@@ -32,14 +27,6 @@ export type CallConfig = {
   round: number;
   conversationAfter: QAPair[];
   rawInput?: string;
-};
-
-export type CallResult = {
-  jobId: string;
-  draft: ReviewDraft;
-  fallback: boolean;
-  warning?: string;
-  memories: MemoryPromptItem[];
 };
 
 export const QUESTION_LOADING_MESSAGES = [

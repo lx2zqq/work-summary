@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   beginGeneration,
   clearGeneration,
@@ -11,6 +11,7 @@ import {
   markGenerationSaved,
   rememberUsedMemories,
   resetGenerationStore,
+  startGeneration,
   subscribeGeneration,
   subscribeUsedMemories,
   updateGenerationResult,
@@ -35,6 +36,17 @@ const BASE = {
 beforeEach(() => {
   resetGenerationStore();
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function jsonResponse(payload: unknown): Response {
+  return {
+    ok: true,
+    json: async () => payload,
+  } as Response;
+}
 
 describe("generation store", () => {
   it("创建任务后进入 loading", () => {
@@ -199,6 +211,178 @@ describe("generation store", () => {
     unsubscribe();
     markGenerationSaved(job.id, "2026-11-15T10:00:00.000Z");
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("startGeneration", () => {
+  it("服务端已落库时直接进入 done，并透传 savedAt", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        draft: {
+          ...emptyDraft(),
+          sections: { ...emptyDraft().sections, xueqing: ["完成学情跟进"] },
+        },
+        fallback: false,
+        memories: [],
+        savedAt: "2026-11-15T10:00:00.000Z",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { job, result } = startGeneration(BASE);
+    const data = await result;
+
+    expect(data?.savedAt).toBe("2026-11-15T10:00:00.000Z");
+    expect(data?.draft.sections.xueqing).toEqual(["完成学情跟进"]);
+    expect(getGenerationJob()?.id).toBe(job.id);
+    expect(getGenerationJob()?.status).toBe("done");
+    expect(getGenerationJob()?.savedAt).toBe(
+      "2026-11-15T10:00:00.000Z",
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    // 不绑定组件生命周期，也不传 AbortSignal
+    expect(init.signal).toBeUndefined();
+  });
+
+  it("追问模式合并当前正文，未落库时保持 saving", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          draft: {
+            ...emptyDraft(),
+            questions: [
+              {
+                text: "今天和家长沟通了什么？",
+                options: [],
+                multiple: false,
+                target: "xueqing",
+              },
+            ],
+          },
+          fallback: false,
+          memories: [],
+          savedAt: null,
+        }),
+      ),
+    );
+
+    const currentDraft = {
+      ...emptyDraft(),
+      sections: { ...emptyDraft().sections, xueqing: ["已有正文"] },
+    };
+    const { result } = startGeneration({
+      ...BASE,
+      mode: "questions",
+      round: 0,
+      currentDraft,
+    });
+    const data = await result;
+
+    expect(data?.draft.sections.xueqing).toEqual(["已有正文"]);
+    expect(data?.draft.questions).toHaveLength(1);
+    expect(data?.savedAt).toBeNull();
+    expect(getGenerationJob()?.status).toBe("saving");
+  });
+
+  it("兜底草稿不覆盖已有正文", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          draft: {
+            ...emptyDraft(),
+            sections: {
+              ...emptyDraft().sections,
+              xueqing: ["兜底拆出来的流水账"],
+            },
+          },
+          fallback: true,
+          warning: "AI 服务暂时不可用",
+          memories: [],
+        }),
+      ),
+    );
+
+    const currentDraft = {
+      ...emptyDraft(),
+      sections: { ...emptyDraft().sections, xueqing: ["已有的正文"] },
+    };
+    const { result } = startGeneration({
+      ...BASE,
+      currentDraft,
+    });
+    const data = await result;
+
+    expect(data?.fallback).toBe(true);
+    expect(data?.ignored).toBe(true);
+    expect(data?.draft.sections.xueqing).toEqual(["已有的正文"]);
+    expect(getGenerationJob()?.result?.ignored).toBe(true);
+  });
+
+  it("请求失败时记录错误并让前端补查服务端", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new Error("网络断开")),
+    );
+
+    const { job, result } = startGeneration(BASE);
+
+    expect(await result).toBeNull();
+    expect(getGenerationJob()?.id).toBe(job.id);
+    expect(getGenerationJob()?.status).toBe("error");
+    expect(getGenerationJob()?.error).toBe("网络断开");
+  });
+
+  it("旧任务晚到的结果不会覆盖新任务", async () => {
+    let resolveFirst: (response: Response) => void = () => {};
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockReturnValueOnce(firstResponse)
+        .mockResolvedValueOnce(
+          jsonResponse({
+            draft: {
+              ...emptyDraft(),
+              sections: { ...emptyDraft().sections, xueqing: ["新结果"] },
+            },
+            fallback: false,
+            memories: [],
+            savedAt: "2026-11-15T10:05:00.000Z",
+          }),
+        ),
+    );
+
+    const first = startGeneration(BASE);
+    const second = startGeneration({ ...BASE, rawInput: "新的流水账" });
+
+    resolveFirst(
+      jsonResponse({
+        draft: {
+          ...emptyDraft(),
+          sections: { ...emptyDraft().sections, xueqing: ["旧结果"] },
+        },
+        fallback: false,
+        memories: [],
+        savedAt: "2026-11-15T10:00:00.000Z",
+      }),
+    );
+
+    expect(await first.result).toBeNull();
+    expect(await second.result).not.toBeNull();
+    expect(getGenerationJob()?.id).toBe(second.job.id);
+    expect(getGenerationJob()?.result?.draft.sections.xueqing).toEqual([
+      "新结果",
+    ]);
   });
 });
 

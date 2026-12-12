@@ -4,24 +4,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { toast } from "sonner";
 import { answersFromConversation, type QuestionAnswer } from "@/lib/answers";
-import { mergeFollowUpDraft, normalizeDraft } from "@/lib/draft";
+import { normalizeDraft } from "@/lib/draft";
 import {
-  beginGeneration,
   clearGeneration,
   clearPersistedGeneration,
-  failGeneration,
   generationMatchesReview,
   getGenerationJob,
   markGenerationSaveFailed,
   markGenerationSaved,
   readPersistedGeneration,
+  startGeneration,
   subscribeGeneration,
   updateGenerationResult,
+  type GenerationCallResult,
   type GenerationJob,
 } from "@/lib/generation-store";
 import {
   MAX_FOLLOW_UP_ROUNDS,
-  MAX_QUESTIONS_PER_ROUND,
   hasDraftContent,
   type MemoryPromptItem,
   type QAPair,
@@ -32,7 +31,6 @@ import {
 import {
   QUESTION_LOADING_MESSAGES,
   type CallConfig,
-  type CallResult,
   type GenerateConfig,
   type LoadingKind,
   type SavePayload,
@@ -81,6 +79,31 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+class GenerationRequestError extends Error {
+  constructor(
+    public readonly jobId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GenerationRequestError";
+  }
+}
+
+async function fetchReviewByDate(
+  date: string,
+  signal?: AbortSignal,
+): Promise<ReviewRecord | null> {
+  const response = await fetch(`/api/reviews?date=${date}`, { signal });
+  const data = (await response.json().catch(() => ({}))) as {
+    error?: string;
+    review?: ReviewRecord | null;
+  };
+
+  if (!response.ok) throw new Error(data.error || "检查失败");
+
+  return data.review ?? null;
+}
+
 /**
  * 生成层：追问 / 成稿 / 换文风、
  * generation-store 同步与刷新后的中断恢复。
@@ -120,17 +143,19 @@ export function useReviewGeneration({
   const loading = loadingKind !== null;
   // 同步锁：state 更新是异步的，连击时用 ref 才能真正挡住第二次调用
   const runLockRef = useRef<symbol | null>(null);
-  const generateAbortRef = useRef<AbortController | null>(null);
   const recoveryAbortRef = useRef<AbortController | null>(null);
   const recoveryCheckRef = useRef<symbol | null>(null);
+  // 同一次失败可能被订阅回调和 visibilitychange 同时触发，复用同一个补查
+  const jobRecoveryRef = useRef(new Map<string, Promise<boolean>>());
 
-  // 切日或卸载时中止所有在途请求
+  // 生成请求归 store 管理，切日或卸载不再中止；只清理本页发起的恢复查询
   useEffect(() => {
+    const recoveries = jobRecoveryRef.current;
+
     return () => {
-      generateAbortRef.current?.abort();
-      generateAbortRef.current = null;
       recoveryAbortRef.current?.abort();
       recoveryAbortRef.current = null;
+      recoveries.clear();
     };
   }, [date]);
 
@@ -163,103 +188,203 @@ export function useReviewGeneration({
     [activeJobIdRef, mountedRef, pageUnloadingRef],
   );
 
+  /**
+   * 客户端请求断掉时，服务端可能已经把结果落库。
+   * 回到前台或重新挂载时先查一次当天复盘，只有内容和本次任务对得上才采用。
+   */
+  const recoverGenerationJob = useCallback(
+    (
+      job: GenerationJob,
+      options: { reportFailure: boolean },
+    ): Promise<boolean> => {
+      if (!mountedRef.current || pageUnloadingRef.current) {
+        return Promise.resolve(false);
+      }
+
+      const key = `${job.id}:${options.reportFailure ? "report" : "silent"}`;
+      const existing = jobRecoveryRef.current.get(key);
+      if (existing) return existing;
+
+      const task = (async (): Promise<boolean> => {
+        let review: ReviewRecord | null = null;
+
+        try {
+          review = await fetchReviewByDate(job.date);
+        } catch {
+          // 网络仍不可用或页面已经切走时，保持现有状态
+        }
+
+        if (
+          !mountedRef.current ||
+          pageUnloadingRef.current ||
+          dateRef.current !== job.date
+        ) {
+          return false;
+        }
+
+        if (review && generationMatchesReview(job, review)) {
+          clearPersistedGeneration();
+          if (activeJobIdRef.current === job.id) {
+            activeJobIdRef.current = null;
+          }
+          clearGeneration(job.id);
+          setLoadingKind(null);
+          onLoadReview(review);
+          toast.success("生成已完成并保存");
+          return true;
+        }
+
+        if (!options.reportFailure) return false;
+        // 已经被新任务覆盖时，不再回填旧任务的状态或弹错误
+        if (getGenerationJob()?.id !== job.id) return false;
+
+        setLoadingKind(null);
+        setRawInput(job.rawInput);
+        setStyle(job.style);
+        setConversation(job.conversationAfter);
+        setRound(job.round);
+        setRawBaseline(job.rawInput.trim());
+        setRestoredAnswers(
+          answersFromConversation(
+            draftQuestionsRef.current,
+            job.conversationAfter,
+          ),
+        );
+        setActiveTab("input");
+        toast.error(job.error || "生成失败，请重试");
+        if (activeJobIdRef.current === job.id) {
+          activeJobIdRef.current = null;
+        }
+        clearGeneration(job.id);
+        return false;
+      })();
+
+      jobRecoveryRef.current.set(key, task);
+      void task.finally(() => {
+        if (jobRecoveryRef.current.get(key) === task) {
+          jobRecoveryRef.current.delete(key);
+        }
+      });
+
+      return task;
+    },
+    [
+      activeJobIdRef,
+      dateRef,
+      mountedRef,
+      onLoadReview,
+      pageUnloadingRef,
+      setActiveTab,
+      setConversation,
+      setLoadingKind,
+      setRawBaseline,
+      setRawInput,
+      setRestoredAnswers,
+      setRound,
+      setStyle,
+    ],
+  );
+
   // 页面切回来后，接管仍在跑的生成任务，恢复等待状态或应用结果
-  const applyGenerationJob = useCallback(() => {
-    if (pageUnloadingRef.current) return;
+  const applyGenerationJob = useCallback(
+    (options: { force?: boolean } = {}) => {
+      if (pageUnloadingRef.current) return;
 
-    const job = getGenerationJob();
-    if (!job || job.date !== date) return;
-    if (job.id === activeJobIdRef.current) return;
+      const job = getGenerationJob();
+      if (!job || job.date !== date) return;
 
-    if (job.status === "loading" || job.status === "saving") {
-      setLoadingKind(job.mode === "questions" ? "questions" : "final");
-      setLoadingMessage(
-        job.mode === "questions"
-          ? QUESTION_LOADING_MESSAGES[0]
-          : "正在生成复盘正文…",
-      );
-      setRawInput(job.rawInput);
-      setStyle(job.style);
-      setConversation(job.conversationAfter);
-      setRound(job.round);
-      setActiveTab("preview");
-      return;
-    }
+      // 本页发起的任务由调用方处理；回到前台强制消费时放开这个保护
+      if (!options.force && job.id === activeJobIdRef.current) return;
+      if (options.force && activeJobIdRef.current === job.id) {
+        activeJobIdRef.current = null;
+      }
 
-    if (job.status === "error") {
+      if (
+        job.status === "loading" ||
+        (job.status === "saving" && !job.result)
+      ) {
+        setLoadingKind(job.mode === "questions" ? "questions" : "final");
+        setLoadingMessage(
+          job.mode === "questions"
+            ? QUESTION_LOADING_MESSAGES[0]
+            : "正在生成复盘正文…",
+        );
+        setRawInput(job.rawInput);
+        setStyle(job.style);
+        setConversation(job.conversationAfter);
+        setRound(job.round);
+        setActiveTab("preview");
+        return;
+      }
+
+      if (job.status === "error") {
+        // 断网或切后台导致的失败，先补查服务端是否其实已经落库
+        void recoverGenerationJob(job, { reportFailure: true });
+        return;
+      }
+
+      const result = job.result;
+
       setLoadingKind(null);
       setRawInput(job.rawInput);
       setStyle(job.style);
       setConversation(job.conversationAfter);
       setRound(job.round);
       setRawBaseline(job.rawInput.trim());
-      setRestoredAnswers(
-        answersFromConversation(
-          draftQuestionsRef.current,
-          job.conversationAfter,
-        ),
-      );
-      setActiveTab("input");
-      toast.error(job.error || "生成失败，请重试");
+      setUsedMemories(result?.memories ?? []);
+      savedAtRef.current = job.savedAt ?? null;
+      setSavedAt(job.savedAt ?? null);
+      setSaveFailed(Boolean(job.saveFailed));
+      setDirty(Boolean(job.saveFailed || !job.savedAt));
+      setRestoredAnswers({});
+      setActiveTab("preview");
+
+      if (result) {
+        if (!result.ignored) {
+          setDraft(normalizeDraft(result.draft));
+          setArchived(false);
+        }
+
+        if (job.mode === "restyle") {
+          toast.success("文风已切换");
+        } else if (job.mode === "final") {
+          toast.success("整理好了");
+        }
+
+        if (result.warning) {
+          toast.warning(result.warning, { duration: 6500 });
+        }
+      }
+
+      if (job.saveFailed) {
+        toast.error("生成好了，但保存失败，请点击保存重试");
+      }
+
       clearGeneration(job.id);
-      return;
-    }
-
-    const result = job.result;
-
-    setLoadingKind(null);
-    setRawInput(job.rawInput);
-    setStyle(job.style);
-    setConversation(job.conversationAfter);
-    setRound(job.round);
-    setRawBaseline(job.rawInput.trim());
-    setUsedMemories(result?.memories ?? []);
-    setSavedAt(job.savedAt ?? null);
-    setSaveFailed(Boolean(job.saveFailed));
-    setDirty(Boolean(job.saveFailed || !job.savedAt));
-    setRestoredAnswers({});
-    setActiveTab("preview");
-
-    if (result) {
-      if (!result.ignored) {
-        setDraft(normalizeDraft(result.draft));
-      }
-
-      if (job.mode === "restyle") {
-        toast.success("文风已切换");
-      } else if (job.mode === "final") {
-        toast.success("整理好了");
-      }
-
-      if (result.warning) {
-        toast.warning(result.warning, { duration: 6500 });
-      }
-    }
-
-    if (job.saveFailed) {
-      toast.error("生成好了，但保存失败，请点击保存重试");
-    }
-
-    clearGeneration(job.id);
-  }, [
-    date,
-    activeJobIdRef,
-    pageUnloadingRef,
-    setActiveTab,
-    setConversation,
-    setDirty,
-    setDraft,
-    setLoadingKind,
-    setLoadingMessage,
-    setRawBaseline,
-    setRawInput,
-    setRestoredAnswers,
-    setRound,
-    setSaveFailed,
-    setSavedAt,
-    setStyle,
-    setUsedMemories,
-  ]);
+    },
+    [
+      date,
+      activeJobIdRef,
+      pageUnloadingRef,
+      recoverGenerationJob,
+      savedAtRef,
+      setActiveTab,
+      setArchived,
+      setConversation,
+      setDirty,
+      setDraft,
+      setLoadingKind,
+      setLoadingMessage,
+      setRawBaseline,
+      setRawInput,
+      setRestoredAnswers,
+      setRound,
+      setSaveFailed,
+      setSavedAt,
+      setStyle,
+      setUsedMemories,
+    ],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -280,8 +405,44 @@ export function useReviewGeneration({
     };
   }, [applyGenerationJob]);
 
+  // 切后台/锁屏可能掐断 fetch：回到前台时消费 store 里已完成的结果，
+  // 或补查服务端已落库的成品，保证指示器和工作台状态一致。
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      // 从 bfcache 或后台恢复时，页面重新可交互，解除卸载保护
+      pageUnloadingRef.current = false;
+
+      const job = getGenerationJob();
+      if (!job || job.date !== date) return;
+
+      if (job.result) {
+        applyGenerationJob({ force: true });
+        return;
+      }
+
+      if (job.status === "error") {
+        void recoverGenerationJob(job, { reportFailure: true });
+        return;
+      }
+
+      if (job.status === "loading" || job.status === "saving") {
+        void recoverGenerationJob(job, { reportFailure: false });
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibility);
+  }, [
+    date,
+    applyGenerationJob,
+    recoverGenerationJob,
+    pageUnloadingRef,
+  ]);
+
   const callGenerate = useCallback(
-    async (config: CallConfig): Promise<CallResult> => {
+    async (config: CallConfig): Promise<GenerationCallResult> => {
       const inputText = (config.rawInput ?? rawInput).trim();
 
       if (!inputText) {
@@ -298,7 +459,9 @@ export function useReviewGeneration({
 
       setRecoveryJob(null);
 
-      const job = beginGeneration({
+      // 请求生命周期在 store 里，不绑定组件，也不传 AbortSignal；
+      // 用户主动重新生成时由新任务覆盖旧任务状态。
+      const { job, result } = startGeneration({
         date,
         mode: config.mode,
         rawInput: inputText,
@@ -307,94 +470,21 @@ export function useReviewGeneration({
         round: config.round,
         conversationAfter: config.conversationAfter,
         baselineSavedAt: savedAtRef.current,
+        currentDraft: hasDraftContent(draft) ? draft : undefined,
       });
       activeJobIdRef.current = job.id;
 
-      const maxQuestions =
-        config.mode === "questions" ? MAX_QUESTIONS_PER_ROUND : 0;
-      const payload = {
-        date,
-        rawInput: inputText,
-        style: config.style,
-        answers: config.answers,
-        mode: config.mode,
-        round: config.round,
-        currentDraft: hasDraftContent(draft) ? draft : undefined,
-      };
+      const data = await result;
 
-      // 重跑时中止上一次生成请求，旧结果晚到也不能再应用
-      generateAbortRef.current?.abort();
-      const controller = new AbortController();
-      generateAbortRef.current = controller;
-
-      try {
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          draft?: unknown;
-          fallback?: boolean;
-          warning?: string;
-          memories?: unknown;
-        };
-
-        if (!response.ok) {
-          throw new Error(data.error || "生成失败");
-        }
-
-        // 请求回来时可能已经切日、卸载或发起了新的生成
-        const stale =
-          !mountedRef.current ||
-          pageUnloadingRef.current ||
-          dateRef.current !== date ||
-          activeJobIdRef.current !== job.id;
-
-        if (stale) {
-          throw new Error("生成结果已过期");
-        }
-
-        return {
-          jobId: job.id,
-          draft: normalizeDraft(
-            data.draft as Parameters<typeof normalizeDraft>[0],
-            { maxQuestions },
-          ),
-          fallback: Boolean(data.fallback),
-          warning: data.warning,
-          memories: Array.isArray(data.memories)
-            ? (data.memories as MemoryPromptItem[])
-            : [],
-        };
-      } catch (error) {
-        // 主动中止不是失败，交给上层静默结束
-        if (isAbortError(error)) throw error;
-
-        const stale =
-          !mountedRef.current ||
-          pageUnloadingRef.current ||
-          dateRef.current !== date ||
-          activeJobIdRef.current !== job.id;
-
-        if (!stale) {
-          failGeneration(
-            job.id,
-            error instanceof Error ? error.message : "生成失败",
-          );
-          activeJobIdRef.current = null;
-          clearGeneration(job.id);
-        }
-
-        throw error;
-      } finally {
-        if (generateAbortRef.current === controller) {
-          generateAbortRef.current = null;
-        }
+      if (!data) {
+        const active = getGenerationJob();
+        throw new GenerationRequestError(
+          job.id,
+          active?.id === job.id ? active.error ?? "生成失败" : "生成失败",
+        );
       }
+
+      return data;
     },
     [
       rawInput,
@@ -402,7 +492,6 @@ export function useReviewGeneration({
       draft,
       activeJobIdRef,
       mountedRef,
-      pageUnloadingRef,
       dateRef,
       savedAtRef,
     ],
@@ -410,7 +499,7 @@ export function useReviewGeneration({
 
   const applyFallback = useCallback(
     async (
-      data: Pick<CallResult, "jobId" | "draft" | "warning">,
+      data: Pick<GenerationCallResult, "jobId" | "draft" | "warning">,
       config: GenerateConfig,
     ): Promise<boolean> => {
       // 期间可能已经切日、卸载或发起新任务，旧结果直接丢弃
@@ -560,13 +649,7 @@ export function useReviewGeneration({
             return applyFallback(data, config);
           }
 
-          const nextDraft = normalizeDraft(data.draft, { maxQuestions: 0 });
-
-          updateGenerationResult(data.jobId, {
-            draft: nextDraft,
-            fallback: false,
-            memories: data.memories,
-          });
+          const nextDraft = data.draft;
 
           setDraft(nextDraft);
           setStyle(config.style);
@@ -575,11 +658,25 @@ export function useReviewGeneration({
           setRawBaseline((config.rawInput ?? rawInput).trim());
           setUsedMemories(data.memories);
           setRestoredAnswers({});
-          markDirty();
           setActiveTab("preview");
           setLoadingKind(null);
 
           toast.success(config.restyle ? "文风已切换" : "整理好了");
+
+          // 服务端已经把结果落库，不再重复保存
+          if (data.savedAt) {
+            savedAtRef.current = data.savedAt;
+            setSavedAt(data.savedAt);
+            setSaveFailed(false);
+            setDirty(false);
+            setArchived(false);
+            markGenerationSaved(data.jobId, data.savedAt);
+            finishLocalJob(data.jobId);
+            return true;
+          }
+
+          markDirty();
+          setArchived(false);
 
           const saved = await persistReview(
             {
@@ -608,6 +705,15 @@ export function useReviewGeneration({
 
           return true;
         } catch (error) {
+          // 请求失败时先补查服务端，确认是否其实已经生成并落库
+          if (error instanceof GenerationRequestError) {
+            const active = getGenerationJob();
+            if (active?.id === error.jobId && active.status === "error") {
+              return recoverGenerationJob(active, { reportFailure: true });
+            }
+            return false;
+          }
+
           // 主动中止：不提示错误，也不回填答案
           if (isAbortError(error)) return false;
 
@@ -637,19 +743,24 @@ export function useReviewGeneration({
       persistReview,
       markDirty,
       finishLocalJob,
+      recoverGenerationJob,
       mountedRef,
       pageUnloadingRef,
       dateRef,
       activeJobIdRef,
       savedAtRef,
       setActiveTab,
+      setArchived,
       setConversation,
+      setDirty,
       setDraft,
       setLoadingKind,
       setLoadingMessage,
       setRawBaseline,
       setRestoredAnswers,
       setRound,
+      setSaveFailed,
+      setSavedAt,
       setStyle,
       setUsedMemories,
     ],
@@ -704,14 +815,8 @@ export function useReviewGeneration({
           }
 
           if (data.draft.questions.length > 0) {
-            // 追问只替换问题，保留当前正文和用户手工编辑
-            const nextDraft = mergeFollowUpDraft(draft, data.draft);
-
-            updateGenerationResult(data.jobId, {
-              draft: nextDraft,
-              fallback: false,
-              memories: data.memories,
-            });
+            // store 已经用当前正文合并过问题，这里直接采用
+            const nextDraft = data.draft;
 
             setDraft(nextDraft);
             setStyle(config.style);
@@ -720,9 +825,23 @@ export function useReviewGeneration({
             setRawBaseline((config.rawInput ?? rawInput).trim());
             setUsedMemories(data.memories);
             setRestoredAnswers({});
-            markDirty();
             setActiveTab("preview");
             setLoadingKind(null);
+
+            // 服务端已经把结果落库，不再重复保存
+            if (data.savedAt) {
+              savedAtRef.current = data.savedAt;
+              setSavedAt(data.savedAt);
+              setSaveFailed(false);
+              setDirty(false);
+              setArchived(false);
+              markGenerationSaved(data.jobId, data.savedAt);
+              finishLocalJob(data.jobId);
+              return true;
+            }
+
+            markDirty();
+            setArchived(false);
 
             const saved = await persistReview(
               {
@@ -764,6 +883,15 @@ export function useReviewGeneration({
             round: Math.min(config.round + 1, MAX_FOLLOW_UP_ROUNDS),
           });
         } catch (error) {
+          // 请求失败时先补查服务端，确认是否其实已经生成并落库
+          if (error instanceof GenerationRequestError) {
+            const active = getGenerationJob();
+            if (active?.id === error.jobId && active.status === "error") {
+              return recoverGenerationJob(active, { reportFailure: true });
+            }
+            return false;
+          }
+
           if (isAbortError(error)) return false;
 
           setRestoredAnswers(
@@ -793,19 +921,24 @@ export function useReviewGeneration({
       runFinal,
       markDirty,
       finishLocalJob,
+      recoverGenerationJob,
       activeJobIdRef,
       mountedRef,
       pageUnloadingRef,
       dateRef,
       savedAtRef,
       setActiveTab,
+      setArchived,
       setConversation,
+      setDirty,
       setDraft,
       setLoadingKind,
       setLoadingMessage,
       setRawBaseline,
       setRestoredAnswers,
       setRound,
+      setSaveFailed,
+      setSavedAt,
       setStyle,
       setUsedMemories,
     ],

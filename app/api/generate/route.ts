@@ -24,11 +24,13 @@ import {
   getSettings,
   listActiveMemories,
   listStudents,
+  saveReview,
 } from "@/lib/db/queries";
 import {
   countDraftChars,
   countDraftItems,
   fallbackDraft,
+  mergeFollowUpDraft,
   normalizeDraft,
 } from "@/lib/draft";
 import { selectMemoriesForPrompt } from "@/lib/memory";
@@ -36,6 +38,8 @@ import {
   generateRequestSchema,
   type GenerateRequest,
 } from "@/lib/schema";
+import { renderReview } from "@/lib/template";
+import { hasDraftContent } from "@/lib/types";
 
 export const maxDuration = 60;
 
@@ -224,12 +228,42 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 不透传 request.signal：浏览器最小化、手机切后台或锁屏断连时，
+    // 服务端仍应把生成和入库跑完，前端回到前台后再拉取结果。
     const { draft, usage, toolCallNames, toolRounds, degraded, memories } =
       await generateDraftWithUsage(context, {
         toolDeps: buildToolDeps(context.settings),
         loadFallbackContext,
-        signal: request.signal,
       });
+
+    // 追问轮次只产出问题，落库时要保留前端已有的正文；
+    // 其余模式直接使用模型生成的完整草稿。
+    const savedDraft =
+      input.mode === "questions"
+        ? mergeFollowUpDraft(normalizeDraft(input.currentDraft), draft)
+        : draft;
+    const finalText =
+      savedDraft.questions.length === 0 && hasDraftContent(savedDraft)
+        ? renderReview(savedDraft, input.date, context.settings)
+        : "";
+
+    let savedAt: string | null = null;
+
+    try {
+      const review = await saveReview({
+        date: input.date,
+        rawInput: input.rawInput,
+        draft: savedDraft,
+        finalText,
+        style: input.style,
+        conversation: input.answers,
+        round: input.round,
+      });
+      savedAt = review.updatedAt;
+    } catch (error) {
+      // 模型已经生成成功，落库失败不能丢结果：仍把草稿返回前端，由前端补存
+      console.error("[generate:save]", error);
+    }
 
     await trackEvent({
       event: "generate_finished",
@@ -251,7 +285,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ draft, memories });
+    return NextResponse.json({ draft, memories, savedAt });
   } catch (error) {
     // 客户端已断开：不记失败埋点、不打错误堆栈，直接结束
     if (isAbortError(error, request.signal)) {

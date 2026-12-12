@@ -1,9 +1,13 @@
-import type {
-  MemoryPromptItem,
-  QAPair,
-  ReviewDraft,
-  ReviewRecord,
-  ReviewStyle,
+import { mergeFollowUpDraft, normalizeDraft } from "./draft";
+import {
+  MAX_QUESTIONS_PER_ROUND,
+  emptyDraft,
+  hasDraftContent,
+  type MemoryPromptItem,
+  type QAPair,
+  type ReviewDraft,
+  type ReviewRecord,
+  type ReviewStyle,
 } from "./types";
 
 export type GenerationMode = "questions" | "final" | "restyle";
@@ -50,6 +54,30 @@ type BeginInput = {
   conversationAfter: QAPair[];
   baselineSavedAt: string | null;
 };
+
+export type StartGenerationInput = BeginInput & {
+  /** 追问模式只返回问题，需要和当前正文合并后再落库 */
+  currentDraft?: ReviewDraft;
+};
+
+export type GenerationCallResult = GenerationResult & {
+  jobId: string;
+  /** 服务端已落库时的时间；为空表示需要前端补存 */
+  savedAt: string | null;
+};
+
+type GenerateApiResponse = {
+  error?: string;
+  draft?: unknown;
+  fallback?: boolean;
+  warning?: string;
+  memories?: unknown;
+  savedAt?: unknown;
+};
+
+function readMemories(value: unknown): MemoryPromptItem[] {
+  return Array.isArray(value) ? value.filter(isPromptMemory) : [];
+}
 
 const STORAGE_KEY = "work-summary:generation-job-v1";
 const USED_MEMORIES_STORAGE_KEY = "work-summary:used-memories-v1";
@@ -282,6 +310,95 @@ export function beginGeneration(input: BeginInput): GenerationJob {
 
   setJob(job);
   return job;
+}
+
+/**
+ * 发起生成并把请求生命周期留在 store：
+ * 不绑定 React 组件，也不传 AbortSignal，切页或关闭页面都不会中断请求。
+ * 服务端落库成功时这里直接标记 done，前端只负责把结果同步进界面。
+ */
+export function startGeneration(input: StartGenerationInput): {
+  job: GenerationJob;
+  result: Promise<GenerationCallResult | null>;
+} {
+  const job = beginGeneration(input);
+  const payload = {
+    date: input.date,
+    rawInput: input.rawInput,
+    style: input.style,
+    answers: input.answers,
+    mode: input.mode,
+    round: input.round,
+    currentDraft: input.currentDraft,
+  };
+
+  const result = (async (): Promise<GenerationCallResult | null> => {
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => ({}))) as
+        GenerateApiResponse;
+
+      if (!response.ok) {
+        throw new Error(data.error || "生成失败");
+      }
+
+      const generated = normalizeDraft(
+        data.draft as Parameters<typeof normalizeDraft>[0],
+        {
+          maxQuestions:
+            input.mode === "questions" ? MAX_QUESTIONS_PER_ROUND : 0,
+        },
+      );
+      const fallback = Boolean(data.fallback);
+      // 兜底草稿不能覆盖用户已经编辑好的正文；
+      // 即使组件已卸载，重新挂载时也要能恢复这份保留状态。
+      const keptDraft =
+        fallback && input.currentDraft && hasDraftContent(input.currentDraft)
+          ? input.currentDraft
+          : null;
+      // 追问模式只替换问题，保留当前正文和用户手工编辑
+      const draft =
+        keptDraft ??
+        (input.mode === "questions"
+          ? mergeFollowUpDraft(
+              input.currentDraft ?? emptyDraft(),
+              generated,
+            )
+          : generated);
+      const generationResult: GenerationResult = {
+        draft,
+        fallback,
+        warning:
+          typeof data.warning === "string" ? data.warning : undefined,
+        memories: keptDraft ? [] : readMemories(data.memories),
+        ignored: keptDraft ? true : undefined,
+      };
+      const savedAt =
+        !fallback && typeof data.savedAt === "string"
+          ? data.savedAt
+          : null;
+
+      // 旧任务晚到不能覆盖新任务；任务已被清掉时直接丢弃结果
+      if (getGenerationJob()?.id !== job.id) return null;
+
+      updateGenerationResult(job.id, generationResult);
+      if (savedAt) markGenerationSaved(job.id, savedAt);
+
+      return { jobId: job.id, ...generationResult, savedAt };
+    } catch (error) {
+      failGeneration(
+        job.id,
+        error instanceof Error ? error.message : "生成失败",
+      );
+      return null;
+    }
+  })();
+
+  return { job, result };
 }
 
 /** 生成结果已拿到，正在保存；重新进入页面时仍显示等待状态 */
