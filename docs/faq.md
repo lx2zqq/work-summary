@@ -30,7 +30,7 @@ npm run db:migrate
 
 - `.env` 里的 `DATABASE_URL` 是 PostgreSQL 连接串；
 - 用同一个连接串执行 `npm run db:migrate`；
-- 迁移后用 `psql "$DATABASE_URL" -c '\dt'` 或数据库客户端能看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表。
+- 迁移后用 `psql "$DATABASE_URL" -c '\dt'` 或数据库客户端能看到 `reviews`、`students`、`settings`、`memories`、`weekly_reports`、`usage_events` 六张表。
 
 ## 生产环境报「必须配置 DATABASE_URL」
 

@@ -84,7 +84,7 @@ DATABASE_URL=postgresql://work_summary:<密码>@127.0.0.1:5432/work_summary
 DATABASE_URL='postgresql://...' npm run db:migrate
 ```
 
-迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`usage_events` 五张表，以及 Drizzle 的迁移历史；可用 `psql "$DATABASE_URL" -c '\dt'` 确认。
+迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`weekly_reports`、`usage_events` 六张表，以及 Drizzle 的迁移历史；可用 `psql "$DATABASE_URL" -c '\dt'` 确认。
 
 本次升级包含 `drizzle/0004_serious_lord_hawal.sql`（`memories` 生命周期字段）。`npm run db:migrate` 会自动执行；存量记忆默认 `lifecycle=permanent`，不会被自动归档。如需对旧记忆做一次性分类：
 
