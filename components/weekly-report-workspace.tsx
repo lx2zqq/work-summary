@@ -29,6 +29,10 @@ import { DateText } from "@/components/ui/date-text";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
 import { copyText } from "@/lib/clipboard";
 import {
   addDaysISO,
@@ -40,6 +44,7 @@ import {
   todayISO,
   weekdayCN,
 } from "@/lib/date";
+import { getPageState } from "@/lib/page-state-store";
 import {
   buildDemoWeeklyGeneratedContent,
   buildDemoWeeklyReports,
@@ -87,6 +92,11 @@ type Props = {
 
 type SaveOptions = {
   silent?: boolean;
+};
+
+type WeeklyPageState = {
+  weekStart?: string;
+  sourceExpanded?: boolean;
 };
 
 // 统一输入框常态与只读态，避免 Chromium 对 disabled textarea 的底色差异
@@ -199,14 +209,32 @@ export function WeeklyReportWorkspace({
     [isDemo, baseToday],
   );
 
+  const pageKey = isDemo ? "demo:weekly" : "weekly";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedState = useMemo(
+    () => getPageState<WeeklyPageState>(pageKey),
+    [pageKey],
+  );
+  // 缓存里的周次可能来自旧版本或被手动改坏，非法值直接忽略
+  const restoredWeek = useMemo(() => {
+    const value = savedState?.weekStart;
+    return value && isValidISODate(value) ? getWeekRange(value) : null;
+  }, [savedState]);
+
   const [weekStart, setWeekStart] = useState(
-    initialData?.weekStart ?? initialDefault.weekStart,
+    restoredWeek?.weekStart ??
+      initialData?.weekStart ??
+      initialDefault.weekStart,
   );
   const [sourceStartDate, setSourceStartDate] = useState(
-    initialData?.weekStart ?? initialDefault.weekStart,
+    restoredWeek?.weekStart ??
+      initialData?.weekStart ??
+      initialDefault.weekStart,
   );
   const [sourceEndDate, setSourceEndDate] = useState(
-    initialData?.weekEnd ?? initialDefault.weekEnd,
+    restoredWeek?.weekEnd ??
+      initialData?.weekEnd ??
+      initialDefault.weekEnd,
   );
   const [content, setContent] = useState<WeeklyReportContent>(
     () =>
@@ -226,7 +254,10 @@ export function WeeklyReportWorkspace({
   );
   const [computedActiveStudentsByGrade, setComputedActiveStudentsByGrade] =
     useState(initialData?.computedActiveStudentsByGrade ?? "暂无");
-  const [loading, setLoading] = useState(!initialData);
+  // 恢复的周次与首屏默认周不同时，先进入加载态，避免短暂展示错周内容
+  const [loading, setLoading] = useState(
+    () => !initialData || weekStart !== initialData.weekStart,
+  );
   const [refreshingSource, setRefreshingSource] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -239,7 +270,9 @@ export function WeeklyReportWorkspace({
           !initialData.report.generatedAt),
     ),
   );
-  const [sourceExpanded, setSourceExpanded] = useState(false);
+  const [sourceExpanded, setSourceExpanded] = useState(
+    savedState?.sourceExpanded ?? false,
+  );
   const [customRangeOpen, setCustomRangeOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [showMondayHint, setShowMondayHint] = useState(
@@ -280,6 +313,11 @@ export function WeeklyReportWorkspace({
   const appliedGeneratedAtRef = useRef<string | null>(
     initialData?.report?.generatedAt ?? null,
   );
+
+  usePersistedPageState(pageKey, { weekStart, sourceExpanded });
+
+  // 非首屏周次需要先加载数据，加载完成后再恢复滚动位置
+  usePageScrollState(pageKey, { ready: !loading });
 
   const weekEnd = useMemo(
     () => getWeekRange(weekStart).weekEnd,

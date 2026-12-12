@@ -17,8 +17,13 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { MonthText } from "@/components/ui/date-text";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
+import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
 import { copyText } from "@/lib/clipboard";
 import { formatDateCN, weekdayCN } from "@/lib/date";
+import { getPageState } from "@/lib/page-state-store";
 import {
   dayOfMonth,
   matchStudents,
@@ -30,6 +35,13 @@ import { cn } from "@/lib/utils";
 export type ReviewStats = {
   total: number;
   monthDays: number;
+};
+
+type HistoryPageState = {
+  query?: string;
+  studentId?: string;
+  expandedIds?: string[];
+  collapsedMonths?: string[];
 };
 
 function escapeRegExp(value: string): string {
@@ -81,22 +93,40 @@ export function HistoryList({
   /** 演示模式：隐藏「打开」和「删除」 */
   demoMode?: boolean;
 }) {
+  const pageKey = demoMode ? "demo:history" : "history";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedState = useMemo(
+    () => getPageState<HistoryPageState>(pageKey),
+    [pageKey],
+  );
+
   const [list, setList] = useState(items);
   const [total, setTotal] = useState(stats.total);
   const [canLoadMore, setCanLoadMore] = useState(hasMore);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [query, setQuery] = useState("");
-  const [studentId, setStudentId] = useState("");
+  const [query, setQuery] = useState(savedState?.query ?? "");
+  const [studentId, setStudentId] = useState(
+    savedState?.studentId ?? "",
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
-    () => new Set(),
+    () => new Set(savedState?.expandedIds ?? []),
   );
   const [collapsedMonths, setCollapsedMonths] = useState<Set<string>>(
-    () => new Set(),
+    () => new Set(savedState?.collapsedMonths ?? []),
   );
   const [deleteTarget, setDeleteTarget] = useState<ReviewListItem | null>(
     null,
   );
   const [deleting, setDeleting] = useState(false);
+
+  usePersistedPageState(pageKey, {
+    query,
+    studentId,
+    expandedIds: [...expandedIds],
+    collapsedMonths: [...collapsedMonths],
+  });
+
+  usePageScrollState(pageKey);
 
   const mountedRef = useRef(true);
   const loadMoreLockRef = useRef(false);

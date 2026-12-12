@@ -11,6 +11,7 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { todayISO } from "@/lib/date";
 import { resetGenerationStore } from "@/lib/generation-store";
+import { resetPageStateStore } from "@/lib/page-state-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
 import type { AppSettings } from "@/lib/types";
@@ -135,6 +136,7 @@ export function SettingsForm({
       }
 
       resetGenerationStore();
+      resetPageStateStore();
       router.replace("/login");
       router.refresh();
     } catch (error) {

@@ -11,8 +11,13 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
+import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
 import { avatarTone } from "@/lib/avatar-tone";
 import { formatDateShort } from "@/lib/date";
+import { getPageState } from "@/lib/page-state-store";
 import type {
   Memory,
   ReviewSnippet,
@@ -55,6 +60,11 @@ const EMPTY_FORM: FormState = {
   note: "",
 };
 
+type StudentPageState = {
+  query?: string;
+  statusFilter?: "all" | StudentStatus;
+};
+
 /** 演示模式用内存实现；生产不传，走接口 */
 export type StudentStore = {
   save: (id: string | null, input: Omit<Student, "id">) => Promise<Student>;
@@ -74,10 +84,17 @@ export function StudentManager({
   reviews?: ReviewSnippet[];
   demoMode?: boolean;
 }) {
+  const pageKey = demoMode ? "demo:students" : "students";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedState = useMemo(
+    () => getPageState<StudentPageState>(pageKey),
+    [pageKey],
+  );
+
   const [students, setStudents] = useState(initialStudents);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(savedState?.query ?? "");
   const [statusFilter, setStatusFilter] = useState<"all" | StudentStatus>(
-    "all",
+    savedState?.statusFilter ?? "all",
   );
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -86,6 +103,10 @@ export function StudentManager({
   const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [detailStudent, setDetailStudent] = useState<Student | null>(null);
+
+  // 只保留筛选条件和滚动位置，弹窗打开状态不恢复
+  usePersistedPageState(pageKey, { query, statusFilter });
+  usePageScrollState(pageKey);
 
   const mountedRef = useRef(true);
   const saveLockRef = useRef(false);

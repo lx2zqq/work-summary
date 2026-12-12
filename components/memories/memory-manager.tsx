@@ -21,6 +21,10 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
+import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
 import { formatDateCN } from "@/lib/date";
 import {
   formatMemoryImportance,
@@ -30,6 +34,7 @@ import {
   sortMemoriesByTime,
   type MemorySortMode,
 } from "@/lib/memory";
+import { getPageState } from "@/lib/page-state-store";
 import {
   getCategoriesForScope,
   getDefaultCategoryForScope,
@@ -129,6 +134,15 @@ const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
   { value: "newest", label: "最新优先" },
   { value: "oldest", label: "最早优先" },
 ];
+
+type MemoryPageState = {
+  query?: string;
+  scope?: ScopeFilter;
+  category?: "all" | MemoryCategory;
+  studentFilter?: string;
+  sortMode?: SortMode;
+  showArchived?: boolean;
+};
 
 type StudentFilterOption = {
   key: string;
@@ -234,28 +248,61 @@ export function MemoryManager({
   initialStudentId,
   store,
 }: Props) {
-  const [memories, setMemories] = useState(initialMemories);
-  const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<ScopeFilter>("all");
-  const [category, setCategory] = useState<"all" | MemoryCategory>("all");
-  const [studentFilter, setStudentFilter] = useState(() =>
-    resolveInitialStudentFilter(
-      initialMemories,
-      students,
-      initialStudentId,
-    ),
+  const pageKey = store ? "demo:memories" : "memories";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedState = useMemo(
+    () => getPageState<MemoryPageState>(pageKey),
+    [pageKey],
   );
-  const [sortMode, setSortMode] = useState<SortMode>("group");
+
+  const [memories, setMemories] = useState(initialMemories);
+  const [query, setQuery] = useState(savedState?.query ?? "");
+  const [scope, setScope] = useState<ScopeFilter>(() => {
+    const restored = savedState?.scope ?? "all";
+    // 深链要展示指定学生；旧的「通用」范围会把学生筛选藏起来
+    return initialStudentId && restored === "general" ? "all" : restored;
+  });
+  const [category, setCategory] = useState<"all" | MemoryCategory>(
+    savedState?.category ?? "all",
+  );
+  const [studentFilter, setStudentFilter] = useState(() => {
+    // 通过学生详情深链进入时，筛选以 URL 为准
+    if (initialStudentId) {
+      return resolveInitialStudentFilter(
+        initialMemories,
+        students,
+        initialStudentId,
+      );
+    }
+    return savedState?.studentFilter ?? "all";
+  });
+  const [sortMode, setSortMode] = useState<SortMode>(
+    savedState?.sortMode ?? "group",
+  );
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Memory | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Memory | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useState(
+    savedState?.showArchived ?? false,
+  );
   const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(
     null,
   );
+
+  usePersistedPageState(pageKey, {
+    query,
+    scope,
+    category,
+    studentFilter,
+    sortMode,
+    showArchived,
+  });
+
+  // 深链进入时以 URL 的学生为准，不恢复旧的滚动位置
+  usePageScrollState(pageKey, { restore: !initialStudentId });
 
   const mountedRef = useRef(true);
   const saveLockRef = useRef(false);
