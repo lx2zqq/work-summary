@@ -82,7 +82,7 @@ const VALID_RESPONSE = JSON.stringify({
   memories: [
     {
       scope: "general",
-      category: "工作流程",
+      category: "校区规则",
       content: "每周五汇总课时。",
       importance: 2,
     },
@@ -220,6 +220,85 @@ describe("extractMemories 重试", () => {
       extractMemories(INPUT, { client, signal: controller.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("extractMemories 分类归一化", () => {
+  it("通用记忆按关键词归到对应分类", async () => {
+    const response = JSON.stringify({
+      memories: [
+        {
+          scope: "general",
+          category: "排课规范",
+          content: "排课以校区台账为准。",
+          importance: 2,
+        },
+        {
+          scope: "general",
+          category: "带班模板",
+          content: "新生班使用统一模板。",
+          importance: 2,
+        },
+        {
+          scope: "general",
+          category: "寒假安排",
+          content: "寒假班 1 月中旬开课。",
+          importance: 2,
+        },
+      ],
+    });
+    const { client } = fakeClient([response]);
+
+    const result = await extractMemories(INPUT, { client });
+
+    expect(result.map((item) => item.category)).toEqual([
+      "校区规则",
+      "带班方法",
+      "阶段安排",
+    ]);
+  });
+
+  it("历史分类值在提取时归一到当前分类", async () => {
+    const response = JSON.stringify({
+      memories: [
+        {
+          scope: "general",
+          category: "工作流程",
+          content: "每天下班前发复盘。",
+          importance: 1,
+        },
+        {
+          scope: "student",
+          studentName: "陈一鸣",
+          category: "工作流程",
+          content: "陈一鸣的跟进按校区流程走。",
+          importance: 2,
+        },
+      ],
+    });
+    const { client } = fakeClient([response]);
+
+    const result = await extractMemories(INPUT, { client });
+
+    expect(result.map((item) => item.category)).toEqual([
+      "校区规则",
+      "其他",
+    ]);
+  });
+
+  it("prompt 按 scope 分别列出允许的分类", async () => {
+    const { client, create } = fakeClient([VALID_RESPONSE]);
+
+    await extractMemories(INPUT, { client });
+
+    const messages = create.mock.calls[0][0].messages as Array<{
+      role: string;
+      content: string;
+    }>;
+    const system = messages[0]?.content ?? "";
+
+    expect(system).toContain("student 只能是 学习习惯");
+    expect(system).toContain("general 只能是 校区规则");
   });
 });
 

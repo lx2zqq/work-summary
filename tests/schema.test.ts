@@ -13,6 +13,13 @@ import {
   weeklyReportSaveSchema,
   weeklyReportStatusSchema,
 } from "@/lib/schema";
+import {
+  GENERAL_MEMORY_CATEGORIES,
+  getCategoriesForScope,
+  getDefaultCategoryForScope,
+  MEMORY_CATEGORIES,
+  STUDENT_MEMORY_CATEGORIES,
+} from "@/lib/types";
 
 function buildWeeklyContent() {
   return {
@@ -104,6 +111,63 @@ describe("draftSchema", () => {
     });
 
     expect(parsed.questions?.[0]?.section).toBe("richang");
+  });
+});
+
+describe("记忆分类范围", () => {
+  it("学生与通用分类按 scope 解耦", () => {
+    expect(getCategoriesForScope("student")).toEqual([
+      ...STUDENT_MEMORY_CATEGORIES,
+    ]);
+    expect(getCategoriesForScope("general")).toEqual([
+      ...GENERAL_MEMORY_CATEGORIES,
+    ]);
+    expect(STUDENT_MEMORY_CATEGORIES).not.toContain("校区规则");
+    expect(GENERAL_MEMORY_CATEGORIES).not.toContain("学习习惯");
+  });
+
+  it("默认分类按 scope 区分", () => {
+    expect(getDefaultCategoryForScope("student")).toBe("学习习惯");
+    expect(getDefaultCategoryForScope("general")).toBe("校区规则");
+  });
+
+  it("全量分类包含新旧分类，历史记录仍能通过校验", () => {
+    expect(MEMORY_CATEGORIES).toEqual(
+      expect.arrayContaining([
+        ...STUDENT_MEMORY_CATEGORIES,
+        ...GENERAL_MEMORY_CATEGORIES,
+        "工作流程",
+        "长期目标",
+      ]),
+    );
+
+    for (const scope of ["student", "general"] as const) {
+      for (const category of ["工作流程", "长期目标"]) {
+        expect(
+          memoryInputSchema.safeParse({
+            scope,
+            studentName: scope === "student" ? "陈一鸣" : null,
+            category,
+            content: "历史分类兼容。",
+          }).success,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("提取结果接受通用记忆的新分类", () => {
+    expect(
+      memoryExtractionSchema.safeParse({
+        memories: [
+          {
+            scope: "general",
+            category: "阶段安排",
+            content: "寒假班 1 月中旬开课。",
+            importance: 2,
+          },
+        ],
+      }).success,
+    ).toBe(true);
   });
 });
 

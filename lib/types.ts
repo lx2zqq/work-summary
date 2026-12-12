@@ -81,6 +81,30 @@ export const MEMORY_DEFAULT_TTL_DAYS = 7;
 /** 阶段性记忆允许的最长有效天数 */
 export const MEMORY_MAX_TTL_DAYS = 90;
 
+/** 学生记忆可选的分类 */
+export const STUDENT_MEMORY_CATEGORIES = [
+  "学习习惯",
+  "成绩薄弱点",
+  "家长沟通",
+  "报名续费",
+  "课时排课",
+  "性格情绪",
+  "其他",
+] as const;
+
+/** 通用记忆可选的分类 */
+export const GENERAL_MEMORY_CATEGORIES = [
+  "校区规则",
+  "带班方法",
+  "阶段安排",
+  "其他",
+] as const;
+
+/**
+ * 全量分类（新旧并集）。
+ * 保留“工作流程”“长期目标”是为了兼容数据库里的历史记录，
+ * 新增提取与手动编辑只使用当前 scope 下的分类。
+ */
 export const MEMORY_CATEGORIES = [
   "学习习惯",
   "成绩薄弱点",
@@ -88,12 +112,29 @@ export const MEMORY_CATEGORIES = [
   "报名续费",
   "课时排课",
   "性格情绪",
+  "校区规则",
+  "带班方法",
+  "阶段安排",
+  "其他",
   "工作流程",
   "长期目标",
-  "其他",
 ] as const;
 
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
+
+export function getCategoriesForScope(
+  scope: MemoryScope,
+): readonly MemoryCategory[] {
+  return scope === "student"
+    ? STUDENT_MEMORY_CATEGORIES
+    : GENERAL_MEMORY_CATEGORIES;
+}
+
+export function getDefaultCategoryForScope(
+  scope: MemoryScope,
+): MemoryCategory {
+  return scope === "student" ? "学习习惯" : "校区规则";
+}
 
 export type Memory = {
   id: string;

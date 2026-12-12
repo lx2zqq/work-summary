@@ -27,6 +27,8 @@ import {
   formatMemoryRemaining,
 } from "@/lib/memory";
 import {
+  getCategoriesForScope,
+  getDefaultCategoryForScope,
   MEMORY_CATEGORIES,
   type Memory,
   type MemoryCategory,
@@ -76,7 +78,7 @@ const EMPTY_FORM: FormState = {
   scope: "student",
   studentId: "",
   studentName: "",
-  category: "其他",
+  category: getDefaultCategoryForScope("student"),
   content: "",
   importance: "2",
   lifecycle: "permanent",
@@ -249,6 +251,20 @@ export function MemoryManager({
       ? category
       : "all";
 
+  // 通用记忆只剩一个分类时，子分类筛选没有意义
+  const showCategoryFilter =
+    availableCategories.length > 0 &&
+    (scope !== "general" || availableCategories.length > 1);
+
+  // 编辑旧数据时保留不在新分类列表里的历史值，避免表单值被悄悄改掉
+  const formCategories = useMemo(() => {
+    const categories = getCategoriesForScope(form.scope);
+
+    return categories.includes(form.category)
+      ? categories
+      : [...categories, form.category];
+  }, [form.scope, form.category]);
+
   const filtered = useMemo(() => {
     const keyword = query.trim();
 
@@ -295,10 +311,14 @@ export function MemoryManager({
   const visibleCount = visibleMemories.length;
 
   function openCreate() {
+    const nextScope: MemoryScope =
+      students.length > 0 ? "student" : "general";
+
     setEditing(null);
     setForm({
       ...EMPTY_FORM,
-      scope: students.length > 0 ? "student" : "general",
+      scope: nextScope,
+      category: getDefaultCategoryForScope(nextScope),
       studentId: students[0]?.id ?? "",
       studentName: students[0]?.name ?? "",
     });
@@ -714,7 +734,7 @@ export function MemoryManager({
             className="shrink-0 [&>button]:flex-1 [&>button]:px-2.5 [&>button]:text-xs sm:[&>button]:flex-none"
           />
 
-          {availableCategories.length > 0 ? (
+          {showCategoryFilter ? (
             <>
               <span className="hidden h-5 w-px shrink-0 bg-line sm:block" />
               <div className="relative min-w-0 flex-1">
@@ -868,8 +888,22 @@ export function MemoryManager({
               <Segmented<MemoryScope>
                 options={SCOPE_OPTIONS}
                 value={form.scope}
-                onChange={(scope) =>
-                  setForm((current) => ({ ...current, scope }))
+                onChange={(nextScope) =>
+                  setForm((current) => {
+                    if (
+                      getCategoriesForScope(nextScope).includes(
+                        current.category,
+                      )
+                    ) {
+                      return { ...current, scope: nextScope };
+                    }
+
+                    return {
+                      ...current,
+                      scope: nextScope,
+                      category: getDefaultCategoryForScope(nextScope),
+                    };
+                  })
                 }
                 className="mt-1.5 w-full [&>button]:flex-1"
                 ariaLabel="记忆类型"
@@ -940,7 +974,7 @@ export function MemoryManager({
                 }
                 className="mt-1.5"
               >
-                {MEMORY_CATEGORIES.map((category) => (
+                {formCategories.map((category) => (
                   <option key={category} value={category}>
                     {category}
                   </option>

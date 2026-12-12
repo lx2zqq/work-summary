@@ -7,8 +7,10 @@ import {
   type ExtractedMemory,
 } from "@/lib/schema";
 import {
-  MEMORY_CATEGORIES,
+  GENERAL_MEMORY_CATEGORIES,
+  getCategoriesForScope,
   MEMORY_MAX_TTL_DAYS,
+  STUDENT_MEMORY_CATEGORIES,
   type MemoryCategory,
   type MemoryLifecycle,
   type MemoryPromptItem,
@@ -101,7 +103,7 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 【字段规则】
 - scope：有明确学生就填 student，否则 general。
 - studentName：student 时填学生在【学生名单】里的名字；名单里没有的，保留复盘里出现的名字。
-- category：只能是 学习习惯、成绩薄弱点、家长沟通、报名续费、课时排课、性格情绪、工作流程、长期目标、其他。
+- category：student 只能是 ${STUDENT_MEMORY_CATEGORIES.join("、")}；general 只能是 ${GENERAL_MEMORY_CATEGORIES.join("、")}。
 - content：不超过 60 个汉字，客观、简短、可复用；不要写“今天”，相对时间按【时间换算】改成具体日期。
 - importance：1=一般，2=重要，3=非常重要。
 - lifecycle：permanent 或 ephemeral，按上面的生命周期规则判断。
@@ -206,24 +208,38 @@ function readMemoryArray(value: unknown): unknown[] | null {
   return null;
 }
 
-const CATEGORY_KEYWORDS: Array<[MemoryCategory, RegExp]> = [
-  ["学习习惯", /学习|习惯|作业|错题|订正|自习/],
-  ["成绩薄弱点", /成绩|薄弱|分数|提分|学科|数学|英语|物理|化学|语文/],
-  ["家长沟通", /家长|沟通|妈妈|爸爸|微信|电话|面谈/],
-  ["报名续费", /报名|续费|交费|缴费|签单|试听|转介绍/],
-  ["课时排课", /课时|排课|课表|补课|请假|到课|缺课/],
-  ["性格情绪", /性格|情绪|内向|外向|焦虑|状态/],
-  ["工作流程", /流程|规定|校区|工作|规范|通知/],
-  ["长期目标", /目标|长期|规划|计划/],
-];
+/** 关键词映射按 scope 分开，避免通用记忆被归到学生分类 */
+const CATEGORY_KEYWORDS: Record<
+  MemoryScope,
+  Array<[MemoryCategory, RegExp]>
+> = {
+  student: [
+    ["学习习惯", /学习|习惯|作业|错题|订正|自习/],
+    ["成绩薄弱点", /成绩|薄弱|分数|提分|学科|数学|英语|物理|化学|语文/],
+    ["家长沟通", /家长|沟通|妈妈|爸爸|微信|电话|面谈/],
+    ["报名续费", /报名|续费|交费|缴费|签单|试听|转介绍/],
+    ["课时排课", /课时|排课|课表|补课|请假|到课|缺课/],
+    ["性格情绪", /性格|情绪|内向|外向|焦虑|状态/],
+  ],
+  general: [
+    ["校区规则", /流程|规定|校区|台账|排课规范/],
+    ["带班方法", /方法|清单|模板|习惯/],
+    ["阶段安排", /期中|期末|寒假|活动|考试|教研/],
+  ],
+};
 
-function normalizeCategory(value: unknown): MemoryCategory {
+function normalizeCategory(
+  value: unknown,
+  scope: MemoryScope,
+): MemoryCategory {
   const text = typeof value === "string" ? value.trim() : "";
-  const exact = MEMORY_CATEGORIES.find((item) => item === text);
+  const exact = getCategoriesForScope(scope).find(
+    (item) => item === text,
+  );
   if (exact) return exact;
 
   if (text) {
-    const matched = CATEGORY_KEYWORDS.find(([, pattern]) =>
+    const matched = CATEGORY_KEYWORDS[scope].find(([, pattern]) =>
       pattern.test(text),
     );
     if (matched) return matched[0];
@@ -315,7 +331,7 @@ function normalizeExtractedItem(value: unknown): ExtractedMemory | null {
     id: normalizeId(record.id),
     scope,
     studentName: scope === "student" ? studentName : null,
-    category: normalizeCategory(record.category),
+    category: normalizeCategory(record.category, scope),
     content: clampText(content, MAX_MEMORY_CONTENT_CHARS),
     importance: normalizeImportance(record.importance),
     lifecycle,

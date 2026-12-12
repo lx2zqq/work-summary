@@ -408,7 +408,7 @@ describe("parseMemoryExtractResponse", () => {
       }),
     );
 
-    expect(result.memories?.[0].category).toBe("学习习惯");
+    expect(result.memories?.[0].category).toBe("其他");
     expect(result.memories?.[0].importance).toBe(3);
     expect(result.memories?.[1].category).toBe("其他");
     expect(result.memories?.[1].importance).toBe(3);

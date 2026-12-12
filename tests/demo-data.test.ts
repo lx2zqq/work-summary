@@ -16,7 +16,7 @@ import {
 } from "@/lib/demo-data";
 import { addDaysISO, getWeekRange, shiftWeek } from "@/lib/date";
 import { renderReview } from "@/lib/template";
-import type { SectionKey } from "@/lib/types";
+import { getCategoriesForScope, type SectionKey } from "@/lib/types";
 
 const CORE_SECTIONS: SectionKey[] = [
   "xueqing",
@@ -146,6 +146,17 @@ describe("演示数据", () => {
       memories.filter((item) => item.status === "archived"),
     ).toHaveLength(1);
     expect(memories.every((item) => item.id.startsWith("demo-"))).toBe(true);
+
+    const general = memories.filter((item) => item.scope === "general");
+    const generalCategories = getCategoriesForScope("general");
+
+    expect(general.map((item) => item.category)).toEqual([
+      "校区规则",
+      "阶段安排",
+    ]);
+    expect(
+      general.every((item) => generalCategories.includes(item.category)),
+    ).toBe(true);
   });
 
   it("演示数据不包含真实学生信息之外的字段", () => {
