@@ -11,6 +11,7 @@ import {
   formatMemoryRemaining,
   hasSameMemoryContent,
   isMemoryExtractionStale,
+  isStudentGroupCollapsed,
   memorySimilarity,
   memorySortDate,
   normalizeMemoryText,
@@ -634,6 +635,31 @@ describe("resolveMemorySortMode", () => {
   it("全部和学生范围保持原排序，切回后能恢复分组", () => {
     expect(resolveMemorySortMode("all", "group")).toBe("group");
     expect(resolveMemorySortMode("student", "group")).toBe("group");
+  });
+});
+
+describe("isStudentGroupCollapsed", () => {
+  const collapsed = new Set(["student-1"]);
+
+  it("无筛选时按用户手动收起的状态展示", () => {
+    expect(
+      isStudentGroupCollapsed("student-1", collapsed, false, false),
+    ).toBe(true);
+    expect(
+      isStudentGroupCollapsed("student-2", collapsed, false, false),
+    ).toBe(false);
+  });
+
+  it("筛选生效时临时展开，避免匹配结果被折叠隐藏", () => {
+    expect(
+      isStudentGroupCollapsed("student-1", collapsed, true, false),
+    ).toBe(false);
+  });
+
+  it("学生详情深链进入时临时展开", () => {
+    expect(
+      isStudentGroupCollapsed("student-1", collapsed, false, true),
+    ).toBe(false);
   });
 });
 

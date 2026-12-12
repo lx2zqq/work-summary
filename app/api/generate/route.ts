@@ -6,7 +6,6 @@ import {
   isAiConfigured,
   resolveToolsMode,
 } from "@/lib/ai/deepseek";
-import { isAbortError } from "@/lib/ai/errors";
 import { trackEvent } from "@/lib/analytics/events";
 import type { PromptContext } from "@/lib/ai/prompt";
 import type { ToolDeps } from "@/lib/ai/tools";
@@ -287,12 +286,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ draft, memories, savedAt });
   } catch (error) {
-    // 客户端已断开：不记失败埋点、不打错误堆栈，直接结束
-    if (isAbortError(error, request.signal)) {
-      console.info("[generate:ai] 客户端已断开，已中止生成");
-      return NextResponse.json({ error: "请求已取消" }, { status: 499 });
-    }
-
     console.error("[generate:ai]", error);
 
     await trackEvent({

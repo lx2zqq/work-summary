@@ -175,6 +175,19 @@ export function resolveMemorySortMode(
   return scope === "general" && sortMode === "group" ? "newest" : sortMode;
 }
 
+/**
+ * 学生分组是否收起。
+ * 筛选或学生详情深链进入时临时展开，避免匹配结果被折叠隐藏。
+ */
+export function isStudentGroupCollapsed(
+  groupKey: string,
+  collapsedStudents: Set<string>,
+  filtering: boolean,
+  deepLinked: boolean,
+): boolean {
+  return !filtering && !deepLinked && collapsedStudents.has(groupKey);
+}
+
 /** 按展示日期排序，同一天再按最后更新时间排序；不修改原数组 */
 export function sortMemoriesByTime(
   memories: Memory[],

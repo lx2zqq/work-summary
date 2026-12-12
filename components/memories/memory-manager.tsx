@@ -29,6 +29,7 @@ import { formatDateCN } from "@/lib/date";
 import {
   formatMemoryImportance,
   formatMemoryRemaining,
+  isStudentGroupCollapsed,
   memorySortDate,
   resolveMemorySortMode,
   sortMemoriesByTime,
@@ -142,6 +143,7 @@ type MemoryPageState = {
   studentFilter?: string;
   sortMode?: SortMode;
   showArchived?: boolean;
+  collapsedStudents?: string[];
 };
 
 type StudentFilterOption = {
@@ -288,18 +290,27 @@ export function MemoryManager({
   const [showArchived, setShowArchived] = useState(
     savedState?.showArchived ?? false,
   );
+  const [collapsedStudents, setCollapsedStudents] = useState<Set<string>>(
+    () => new Set(savedState?.collapsedStudents ?? []),
+  );
   const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(
     null,
   );
 
-  usePersistedPageState(pageKey, {
-    query,
-    scope,
-    category,
-    studentFilter,
-    sortMode,
-    showArchived,
-  });
+  usePersistedPageState(
+    pageKey,
+    {
+      query,
+      scope,
+      category,
+      studentFilter,
+      sortMode,
+      showArchived,
+      collapsedStudents: [...collapsedStudents],
+    },
+    // 学生详情深链是一次性查看，不覆盖常规列表的筛选缓存
+    { enabled: !initialStudentId },
+  );
 
   // 深链进入时以 URL 的学生为准，不恢复旧的滚动位置
   usePageScrollState(pageKey, { restore: !initialStudentId });
@@ -442,6 +453,15 @@ export function MemoryManager({
     setScope("all");
     setCategory("all");
     setStudentFilter("all");
+  }
+
+  function toggleStudentGroup(key: string) {
+    setCollapsedStudents((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   }
 
   function chipClass(active: boolean) {
@@ -1032,18 +1052,51 @@ export function MemoryManager({
           {groups.students.length > 0 ? (
             <section className="space-y-3">
               <h2 className="text-sm font-semibold text-ink">学生记忆</h2>
-              {groups.students.map((group) => (
-                <div key={group.key} className="space-y-2">
-                  <h3 className="flex items-center gap-2 text-xs font-medium text-ink-soft">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-deep" />
-                    {group.title}
-                    <span className="text-[11px] font-normal">
-                      · {group.items.length} 条
-                    </span>
-                  </h3>
-                  {group.items.map((memory) => renderMemoryCard(memory))}
-                </div>
-              ))}
+              {groups.students.map((group, index) => {
+                const collapsed = isStudentGroupCollapsed(
+                  group.key,
+                  collapsedStudents,
+                  filtering,
+                  Boolean(initialStudentId),
+                );
+                const contentId = `memory-student-${index}`;
+
+                return (
+                  <div key={group.key} className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleStudentGroup(group.key)}
+                      aria-expanded={!collapsed}
+                      aria-controls={contentId}
+                      className="flex w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                    >
+                      <span className="flex items-center gap-2 text-xs font-medium text-ink-soft">
+                        <span className="h-1.5 w-1.5 rounded-full bg-brand-deep" />
+                        {group.title}
+                      </span>
+                      <span className="h-px flex-1 bg-line/70" />
+                      <span className="flex items-center gap-1 text-[11px] text-ink-soft">
+                        {group.items.length} 条
+                        <ChevronDown
+                          aria-hidden
+                          className={cn(
+                            "h-3.5 w-3.5 transition-transform",
+                            collapsed && "-rotate-90",
+                          )}
+                        />
+                      </span>
+                    </button>
+                    <div
+                      id={contentId}
+                      className={cn("space-y-2", collapsed && "hidden")}
+                    >
+                      {group.items.map((memory) =>
+                        renderMemoryCard(memory),
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </section>
           ) : null}
 

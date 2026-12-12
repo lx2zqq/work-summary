@@ -53,10 +53,15 @@ function useNavState(basePath: string) {
       ? pathname.slice(basePath.length) || "/"
       : pathname;
 
-  const isActive = (href: string) =>
-    href === "/"
-      ? relative === "/"
-      : relative === href || relative.startsWith(`${href}/`);
+  const isActive = (href: string) => {
+    const matches = (base: string) =>
+      relative === base || relative.startsWith(`${base}/`);
+
+    if (href === "/") return relative === "/";
+
+    // 话术库是设置的子页面，进入后仍保持「设置」高亮
+    return matches(href) || (href === "/settings" && matches("/phrases"));
+  };
 
   const hrefFor = (href: string) => {
     if (href !== "/") return `${basePath}${href}`;
