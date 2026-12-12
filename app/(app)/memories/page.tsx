@@ -19,6 +19,8 @@ export default async function MemoriesPage({
   await requireSession();
 
   const { student } = await searchParams;
+  const initialStudentId =
+    typeof student === "string" ? student : undefined;
 
   // 串行读取，避免 Supabase 连接池在并发查询时卡住
   await syncMemoryLifecycle();
@@ -30,12 +32,11 @@ export default async function MemoriesPage({
     <div className="space-y-4">
       <PageHeading title="长期记忆" />
       <MemoryManager
+        key={initialStudentId ?? "all"}
         initialMemories={memories}
         students={students}
         memoryEnabled={settings.enableMemory}
-        initialStudentId={
-          typeof student === "string" ? student : undefined
-        }
+        initialStudentId={initialStudentId}
       />
     </div>
   );

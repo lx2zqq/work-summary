@@ -705,7 +705,11 @@ export function MemoryManager({
               </p>
             ) : null}
             <p className="mt-1 text-[11px] text-ink-soft">
-              {sortDate ? formatDateCN(sortDate) : "手动添加"}
+              {memory.sourceDate
+                ? formatDateCN(memory.sourceDate)
+                : sortDate
+                  ? `${formatDateCN(sortDate)} · 手动添加`
+                  : "手动添加"}
             </p>
           </div>
 

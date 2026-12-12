@@ -19,6 +19,8 @@ type Props = {
   onArchived?: (id: string) => void;
   /** 演示模式用内存实现替代真实接口 */
   archiveMemory?: (id: string) => Promise<unknown>;
+  /** 生成或切日期间禁用「记入今天」 */
+  addDisabled?: boolean;
 };
 
 /**
@@ -30,6 +32,7 @@ export function FollowUpRemindersCard({
   onAddToToday,
   onArchived,
   archiveMemory,
+  addDisabled = false,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -174,6 +177,7 @@ export function FollowUpRemindersCard({
                         variant="ghost"
                         size="sm"
                         onClick={() => onAddToToday(memory)}
+                        disabled={addDisabled}
                       >
                         记入今天
                       </Button>

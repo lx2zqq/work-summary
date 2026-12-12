@@ -1095,6 +1095,7 @@ export function Workspace({
               memories={followUpMemories}
               onAddToToday={handleAddFollowUpToToday}
               onArchived={handleFollowUpArchived}
+              addDisabled={loading}
             />
           ) : null}
         </div>

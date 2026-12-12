@@ -229,6 +229,7 @@ export function DemoWorkspace() {
               archiveMemory={(id) =>
                 memoryStore.setLifecycle(id, "archive")
               }
+              addDisabled={loading}
             />
           ) : null}
         </div>
