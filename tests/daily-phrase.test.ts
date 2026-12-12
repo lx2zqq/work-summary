@@ -141,6 +141,99 @@ describe("pickDailyPhrases", () => {
   });
 });
 
+describe("停用内置话术", () => {
+  const dates = Array.from(
+    { length: 30 },
+    (_, index) => `2026-11-${String(index + 1).padStart(2, "0")}`,
+  );
+
+  it("停用后不会再被抽到", () => {
+    const disabled = [DAILY_PHRASES.general[0], DAILY_PHRASES.exam[0]];
+
+    for (const date of dates) {
+      for (const phrase of pickDailyPhrases(date, undefined, 3, [], disabled)) {
+        expect(disabled).not.toContain(phrase);
+      }
+
+      for (const phrase of pickDailyPhrases(
+        date,
+        draftWith("今天期中复习"),
+        3,
+        [],
+        disabled,
+      )) {
+        expect(disabled).not.toContain(phrase);
+      }
+    }
+  });
+
+  it("主题池全部停用时回退到其他主题的话术", () => {
+    const disabled = [...DAILY_PHRASES.exam];
+
+    for (const date of dates) {
+      const phrases = pickDailyPhrases(
+        date,
+        draftWith("今天期中复习"),
+        3,
+        [],
+        disabled,
+      );
+
+      expect(phrases).toHaveLength(3);
+      expect(new Set(phrases).size).toBe(3);
+      for (const phrase of phrases) {
+        expect(disabled).not.toContain(phrase);
+      }
+    }
+  });
+
+  it("通用池全部停用时回退到其他主题的话术", () => {
+    const disabled = [...DAILY_PHRASES.general];
+    const fallback = [
+      ...DAILY_PHRASES.exam,
+      ...DAILY_PHRASES.meeting,
+      ...DAILY_PHRASES.mistake,
+    ];
+
+    for (const date of dates) {
+      const phrases = pickDailyPhrases(date, undefined, 3, [], disabled);
+
+      expect(phrases).toHaveLength(3);
+      expect(new Set(phrases).size).toBe(3);
+      for (const phrase of phrases) {
+        expect(fallback).toContain(phrase);
+      }
+    }
+  });
+
+  it("全部内置话术停用且没有自定义话术时安全返回空数组", () => {
+    const disabled = Object.values(DAILY_PHRASES).flat();
+
+    expect(() =>
+      pickDailyPhrases("2026-11-13", draftWith("今天期中复习"), 3, [], disabled),
+    ).not.toThrow();
+    expect(
+      pickDailyPhrases("2026-11-13", draftWith("今天期中复习"), 3, [], disabled),
+    ).toEqual([]);
+  });
+
+  it("自定义话术不受内置停用影响", () => {
+    const custom: CustomPhrase[] = [
+      {
+        id: "custom-keep",
+        theme: "general",
+        content: "这是自定义话术，即使内置库全部停用也应该继续参与轮换。",
+        createdAt: "2026-11-18T00:00:00.000Z",
+      },
+    ];
+    const disabled = Object.values(DAILY_PHRASES).flat();
+
+    expect(
+      pickDailyPhrases("2026-11-13", undefined, 3, custom, disabled),
+    ).toEqual([custom[0].content]);
+  });
+});
+
 describe("自定义话术", () => {
   function customPhrases(count: number): CustomPhrase[] {
     return Array.from({ length: count }, (_, index) => ({

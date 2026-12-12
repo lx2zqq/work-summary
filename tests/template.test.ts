@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickDailyPhrases } from "@/lib/daily-phrase";
+import { DAILY_PHRASES, pickDailyPhrases } from "@/lib/daily-phrase";
 import { normalizeItem, numberPrefix, renderReview } from "@/lib/template";
 import { DEFAULT_SETTINGS, emptyDraft, type ReviewDraft } from "@/lib/types";
 
@@ -52,6 +52,58 @@ describe("renderReview", () => {
     for (const phrase of pickDailyPhrases(date, draft, 3)) {
       expect(text).toContain(phrase);
     }
+  });
+
+  it("停用的内置话术不会出现在正文，仍补足 3 条", () => {
+    const date = "2026-11-13";
+    const draft = draftWith({
+      richang: ["今天主要跟进了林小满的作业，后续继续关注订正质量。"],
+    });
+    const disabled = DAILY_PHRASES.general.slice(0, 4);
+    const text = renderReview(draft, date, {
+      ...DEFAULT_SETTINGS,
+      showFixedPhrase: true,
+      disabledBuiltinPhrases: disabled,
+    });
+
+    for (const phrase of disabled) {
+      expect(text).not.toContain(phrase);
+    }
+
+    const richangBlock =
+      text.split("🍊【日常工作复盘】")[1]?.split("🍊【")[0] ?? "";
+    const items = richangBlock
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /^(?:[1-9]️⃣|🔟|\d{1,2}\. )/.test(line));
+
+    expect(items).toHaveLength(4);
+  });
+
+  it("通用池全部停用时从其他主题补足话术", () => {
+    const date = "2026-11-13";
+    const draft = draftWith({
+      richang: ["今天主要跟进了林小满的作业，后续继续关注订正质量。"],
+    });
+    const disabled = [...DAILY_PHRASES.general];
+    const text = renderReview(draft, date, {
+      ...DEFAULT_SETTINGS,
+      showFixedPhrase: true,
+      disabledBuiltinPhrases: disabled,
+    });
+
+    for (const phrase of disabled) {
+      expect(text).not.toContain(phrase);
+    }
+
+    const richangBlock =
+      text.split("🍊【日常工作复盘】")[1]?.split("🍊【")[0] ?? "";
+    const items = richangBlock
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /^(?:[1-9]️⃣|🔟|\d{1,2}\. )/.test(line));
+
+    expect(items).toHaveLength(4);
   });
 
   it("关闭时不追加通用话术", () => {

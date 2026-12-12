@@ -77,6 +77,11 @@ export const settings = pgTable("settings", {
     .$type<CustomPhrase[]>()
     .notNull()
     .default([]),
+  /** 被用户停用的内置话术原文，抽取时跳过；自定义话术不受影响 */
+  disabledBuiltinPhrases: jsonb("disabled_builtin_phrases")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

@@ -73,6 +73,7 @@ function mapSettings(
     showFixedPhrase: row.showFixedPhrase,
     enableMemory: row.enableMemory,
     customPhrases: row.customPhrases ?? [],
+    disabledBuiltinPhrases: row.disabledBuiltinPhrases ?? [],
   };
 }
 

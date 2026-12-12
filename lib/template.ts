@@ -76,6 +76,7 @@ function resolveGeneralPhrases(
   draft: ReviewDraft,
   dateISO: string,
   customPhrases: CustomPhrase[],
+  disabledBuiltinPhrases: string[],
 ): string[] {
   // 多取几条，遇到重复或过短时还能补足目标条数
   const phrases = pickDailyPhrases(
@@ -83,6 +84,7 @@ function resolveGeneralPhrases(
     draft,
     GENERAL_PHRASE_COUNT + 2,
     customPhrases,
+    disabledBuiltinPhrases,
   );
   const result: string[] = [];
 
@@ -160,6 +162,7 @@ export function renderReview(
         draft,
         dateISO,
         settings.customPhrases ?? [],
+        settings.disabledBuiltinPhrases ?? [],
       ),
     ];
   }

@@ -100,15 +100,55 @@ function pickStep(length: number): number {
   );
 }
 
+const PHRASE_THEMES = Object.keys(DAILY_PHRASES) as PhraseTheme[];
+
+/** 只保留当前内置库里真实存在的话术，并去重，避免历史脏数据影响轮换 */
+export function normalizeDisabledBuiltinPhrases(
+  values: readonly string[],
+): string[] {
+  const known = new Set(Object.values(DAILY_PHRASES).flat());
+
+  return [...new Set(values)].filter((value) => known.has(value));
+}
+
+function customPhraseContents(
+  theme: PhraseTheme | "all",
+  customPhrases: CustomPhrase[],
+): string[] {
+  return customPhrases
+    .filter(
+      (phrase) =>
+        (theme === "all" || phrase.theme === theme) &&
+        phrase.content.trim().length > 0,
+    )
+    .map((phrase) => phrase.content.trim());
+}
+
 function phrasePool(
   theme: PhraseTheme,
   customPhrases: CustomPhrase[],
+  disabledBuiltinPhrases: ReadonlySet<string>,
 ): string[] {
   return [
-    ...DAILY_PHRASES[theme],
-    ...customPhrases
-      .filter((phrase) => phrase.theme === theme && phrase.content.trim())
-      .map((phrase) => phrase.content.trim()),
+    ...DAILY_PHRASES[theme].filter(
+      (phrase) => !disabledBuiltinPhrases.has(phrase),
+    ),
+    ...customPhraseContents(theme, customPhrases),
+  ];
+}
+
+/** 通用池被全部停用时，回退到其他主题里仍启用的话术 */
+function fallbackPool(
+  customPhrases: CustomPhrase[],
+  disabledBuiltinPhrases: ReadonlySet<string>,
+): string[] {
+  return [
+    ...PHRASE_THEMES.flatMap((theme) =>
+      DAILY_PHRASES[theme].filter(
+        (phrase) => !disabledBuiltinPhrases.has(phrase),
+      ),
+    ),
+    ...customPhraseContents("all", customPhrases),
   ];
 }
 
@@ -143,17 +183,29 @@ export function pickDailyPhrases(
   draft?: ReviewDraft,
   count = 3,
   customPhrases: CustomPhrase[] = [],
+  disabledBuiltinPhrases: string[] = [],
 ): string[] {
   const theme = draft ? detectPhraseTheme(draft) : "general";
   const day = Math.abs(dayNumber(dateISO));
+  const disabled = new Set(disabledBuiltinPhrases);
   const picks: string[] = [];
 
-  if (theme !== "general" && count > 0) {
-    const pool = phrasePool(theme, customPhrases);
-    picks.push(pool[day % pool.length]);
+  // 通用池全部被停用时，改用其他主题仍启用的话术兜底，避免返回空列表
+  let general = phrasePool("general", customPhrases, disabled);
+  if (general.length === 0) {
+    general = fallbackPool(customPhrases, disabled);
   }
 
-  const general = phrasePool("general", customPhrases);
+  if (theme !== "general" && count > 0) {
+    // 命中主题但该主题池被全部停用时，直接走通用/兜底池
+    const themed = phrasePool(theme, customPhrases, disabled);
+    const pool = themed.length > 0 ? themed : general;
+
+    if (pool.length > 0) picks.push(pool[day % pool.length]);
+  }
+
+  if (general.length === 0) return picks.slice(0, count);
+
   const start = day % general.length;
   const step = pickStep(general.length);
 

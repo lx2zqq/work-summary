@@ -289,10 +289,32 @@ export const phrasePreviewSchema = z.object({
     .max(300, "太长了，先精简一下"),
 });
 
+export const phraseThemeSchema = z.enum([
+  "general",
+  "exam",
+  "meeting",
+  "mistake",
+]);
+
 export const addPhraseSchema = z.object({
   phrase: z.string().trim().min(1).max(200),
-  theme: z.enum(["general", "exam", "meeting", "mistake"]),
+  theme: phraseThemeSchema,
 });
+
+/** 话术编辑允许只改正文、只改主题，或两者一起改 */
+export const updatePhraseSchema = z
+  .object({
+    content: z.string().trim().min(1).max(200).optional(),
+    phrase: z.string().trim().min(1).max(200).optional(),
+    theme: phraseThemeSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      value.content !== undefined ||
+      value.phrase !== undefined ||
+      value.theme !== undefined,
+    { message: "没有要更新的内容" },
+  );
 
 export const settingsPatchSchema = z
   .object({
@@ -301,6 +323,10 @@ export const settingsPatchSchema = z
     showKunnan: z.boolean().optional(),
     showFixedPhrase: z.boolean().optional(),
     enableMemory: z.boolean().optional(),
+    disabledBuiltinPhrases: z
+      .array(z.string().trim().min(1).max(300))
+      .max(200)
+      .optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "没有要更新的设置",

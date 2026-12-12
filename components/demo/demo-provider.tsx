@@ -19,9 +19,11 @@ import { resolveMemoryExpiry } from "@/lib/memory";
 import {
   emptyDraft,
   type AppSettings,
+  type CustomPhrase,
   type Memory,
   type MemoryInput,
   type MemoryLifecycleAction,
+  type PhraseTheme,
   type ReviewDraft,
   type ReviewListItem,
   type ReviewStyle,
@@ -40,6 +42,15 @@ export type MemoryStore = {
     id: string,
     action: MemoryLifecycleAction,
   ) => Promise<Memory>;
+};
+
+/** 演示模式的话术编辑与删除，只改内存里的 settings.customPhrases */
+export type DemoPhraseStore = {
+  update: (
+    id: string,
+    input: { content: string; theme: PhraseTheme },
+  ) => Promise<CustomPhrase[]>;
+  remove: (id: string) => Promise<CustomPhrase[]>;
 };
 
 export type DemoStage = "idle" | "questions" | "draft";
@@ -61,6 +72,7 @@ type DemoContextValue = {
   settings: AppSettings;
   studentStore: StudentStore;
   memoryStore: MemoryStore;
+  phraseStore: DemoPhraseStore;
   workspace: DemoWorkspaceState;
   setWorkspace: (patch: Partial<DemoWorkspaceState>) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
@@ -256,6 +268,35 @@ export function DemoProvider({
     [],
   );
 
+  const phraseStore = useMemo<DemoPhraseStore>(
+    () => ({
+      update: async (id, input) => {
+        const current = settingsRef.current.customPhrases;
+        if (!current.some((phrase) => phrase.id === id)) {
+          throw new Error("这条话术不存在");
+        }
+
+        const next = current.map((phrase) =>
+          phrase.id === id ? { ...phrase, ...input } : phrase,
+        );
+        await updateSettings({ customPhrases: next });
+        return next;
+      },
+      remove: async (id) => {
+        const current = settingsRef.current.customPhrases;
+        const next = current.filter((phrase) => phrase.id !== id);
+
+        if (next.length === current.length) {
+          throw new Error("这条话术不存在");
+        }
+
+        await updateSettings({ customPhrases: next });
+        return next;
+      },
+    }),
+    [updateSettings],
+  );
+
   const addDemoReview = useCallback(
     (input: { date: string; style: ReviewStyle; finalText: string }) => {
       setReviews((previous) => {
@@ -286,6 +327,7 @@ export function DemoProvider({
       settings,
       studentStore,
       memoryStore,
+      phraseStore,
       workspace,
       setWorkspace,
       updateSettings,
@@ -299,6 +341,7 @@ export function DemoProvider({
       settings,
       studentStore,
       memoryStore,
+      phraseStore,
       workspace,
       setWorkspace,
       updateSettings,

@@ -135,7 +135,25 @@ function draftFrom(
 export const DEMO_DRAFT_CONCISE = draftFrom(CONCISE_SECTIONS);
 export const DEMO_DRAFT_DETAILED = draftFrom(DETAILED_SECTIONS);
 
-export const DEMO_SETTINGS: AppSettings = { ...DEFAULT_SETTINGS };
+export const DEMO_SETTINGS: AppSettings = {
+  ...DEFAULT_SETTINGS,
+  customPhrases: [
+    {
+      id: "demo-phrase-1",
+      theme: "general",
+      content:
+        "每天下班前把当天的排课和课时核对一遍，有调整的及时同步家长和任课老师，避免第二天上课前才发现信息对不上。",
+      createdAt: "2026-11-01T10:00:00.000Z",
+    },
+    {
+      id: "demo-phrase-2",
+      theme: "mistake",
+      content:
+        "错题收集后按知识点整理，重点关注反复出错的孩子，及时和任课老师沟通调整练习，让订正真正落到日常。",
+      createdAt: "2026-11-02T10:00:00.000Z",
+    },
+  ],
+};
 
 /** 模拟一次生成耗时，让演示更接近真实节奏 */
 export const DEMO_THINKING_MS = 1200;

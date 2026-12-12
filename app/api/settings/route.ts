@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { firstIssue, requireApiSession } from "@/lib/api-helpers";
+import { normalizeDisabledBuiltinPhrases } from "@/lib/daily-phrase";
 import { getSettings, updateSettings } from "@/lib/db/queries";
 import { settingsPatchSchema } from "@/lib/schema";
 
@@ -34,7 +35,17 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const settings = await updateSettings(parsed.data);
+    const patch = parsed.data.disabledBuiltinPhrases
+      ? {
+          ...parsed.data,
+          // 只接受当前内置库里的原文，并顺手去重
+          disabledBuiltinPhrases: normalizeDisabledBuiltinPhrases(
+            parsed.data.disabledBuiltinPhrases,
+          ),
+        }
+      : parsed.data;
+
+    const settings = await updateSettings(patch);
     return NextResponse.json({ settings });
   } catch (error) {
     console.error("[settings:PATCH]", error);

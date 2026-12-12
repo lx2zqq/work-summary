@@ -209,6 +209,8 @@ export type AppSettings = {
   showFixedPhrase: boolean;
   enableMemory: boolean;
   customPhrases: CustomPhrase[];
+  /** 被用户停用的内置话术原文，抽取时跳过 */
+  disabledBuiltinPhrases: string[];
 };
 
 export type ReviewRecord = {
@@ -386,6 +388,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFixedPhrase: true,
   enableMemory: true,
   customPhrases: [],
+  disabledBuiltinPhrases: [],
 };
 
 export function emptySections(): Record<SectionKey, string[]> {

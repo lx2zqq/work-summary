@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DataBackup } from "@/components/settings/data-backup";
-import { PhraseLibrary } from "@/components/settings/phrase-library";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -176,12 +175,22 @@ export function SettingsForm({
                     {item.description}
                   </p>
                 </div>
-                <Switch
-                  checked={settings[item.key]}
-                  onCheckedChange={(checked) => toggle(item.key, checked)}
-                  disabled={pendingKey !== null}
-                  aria-label={item.title}
-                />
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {item.key === "showFixedPhrase" ? (
+                    <Link
+                      href={demoMode ? "/demo/phrases" : "/phrases"}
+                      className="whitespace-nowrap text-[11px] text-ink-soft transition-colors hover:text-brand-deep"
+                    >
+                      管理话术库 →
+                    </Link>
+                  ) : null}
+                  <Switch
+                    checked={settings[item.key]}
+                    onCheckedChange={(checked) => toggle(item.key, checked)}
+                    disabled={pendingKey !== null}
+                    aria-label={item.title}
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -213,14 +222,6 @@ export function SettingsForm({
             </p>
           ) : null}
         </section>
-
-        <PhraseLibrary
-          initialPhrases={settings.customPhrases}
-          demoMode={demoMode}
-          onPhrasesChange={(phrases) =>
-            setSettings((current) => ({ ...current, customPhrases: phrases }))
-          }
-        />
 
         <section className="paper-card p-4 sm:p-5">
           <div className="flex items-center gap-2">

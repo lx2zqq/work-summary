@@ -10,6 +10,7 @@ const APP_PATHS: Record<string, string> = {
   "/demo/weekly": "/weekly",
   "/demo/memories": "/memories",
   "/demo/students": "/students",
+  "/demo/phrases": "/phrases",
   "/demo/settings": "/settings",
 };
 
