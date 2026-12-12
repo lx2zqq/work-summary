@@ -11,6 +11,8 @@ import {
 
 // 同一件事的不同说法大致在这个相似度以上，直接合并更新
 export const MEMORY_MERGE_THRESHOLD = 0.42;
+// 跨分类时模型可能把同一件事分到不同栏，阈值略高再兜底合并，避免误并无关记忆
+export const MEMORY_CROSS_CATEGORY_MERGE_THRESHOLD = 0.55;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -143,6 +145,7 @@ export function selectMemoriesForPrompt(
         content,
         importance,
         lifecycle,
+        sourceDate,
       }) => ({
         id,
         scope,
@@ -151,6 +154,7 @@ export function selectMemoriesForPrompt(
         content,
         importance,
         lifecycle,
+        sourceDate,
       }),
     );
 }

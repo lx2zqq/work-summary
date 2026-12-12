@@ -17,7 +17,12 @@ import {
 } from "@/lib/db/queries";
 import { isMemoryExtractionStale, selectMemoriesForPrompt } from "@/lib/memory";
 import { extractMemoriesRequestSchema } from "@/lib/schema";
-import type { MemoryPromptItem, Student } from "@/lib/types";
+import { renderReview } from "@/lib/template";
+import {
+  hasDraftContent,
+  type MemoryPromptItem,
+  type Student,
+} from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -86,11 +91,20 @@ export async function POST(request: Request) {
     const students = await listStudents();
     const existing = await listActiveMemories(200);
 
+    // 有结构化草稿时重新渲染并去掉每日固定话术，避免套话被反复提取成通用记忆；
+    // 旧数据没有 draft 内容时才回退到已保存的 finalText。
+    const sourceText = hasDraftContent(review.draft)
+      ? renderReview(review.draft, date, {
+          ...settings,
+          showFixedPhrase: false,
+        })
+      : review.finalText;
+
     context = {
-      finalText: review.finalText,
+      finalText: sourceText,
       students,
       existing: selectMemoriesForPrompt(existing, {
-        corpus: review.finalText,
+        corpus: sourceText,
         students,
         limit: 60,
       }),

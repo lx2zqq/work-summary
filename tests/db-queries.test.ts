@@ -216,6 +216,59 @@ describe("saveExtractedMemories", () => {
     expect(await listMemories(20)).toHaveLength(1);
   });
 
+  it("跨分类高相似度时合并更新，不拆成两条", async () => {
+    const student = await createStudent({
+      name: "陈一鸣",
+      grade: "初二",
+      subjects: "数学",
+      status: "在读",
+      note: null,
+    });
+    const existing = await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: student.name,
+      category: "课时排课",
+      content: "陈一鸣的数学试听课安排在周六上午。",
+      importance: 2,
+    });
+
+    const result = await saveExtractedMemories({
+      date: "2026-11-28",
+      students: [student],
+      items: [
+        {
+          scope: "student",
+          studentName: "陈一鸣",
+          category: "报名续费",
+          content: "陈一鸣的数学试听课安排在周六上午，家长还在考虑报名。",
+          importance: 3,
+        },
+      ],
+    });
+
+    expect(result.created).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(result.savedMemories).toEqual([
+      {
+        id: existing.id,
+        studentName: "陈一鸣",
+        category: "报名续费",
+        content: "陈一鸣的数学试听课安排在周六上午，家长还在考虑报名。",
+        importance: 3,
+        action: "updated",
+      },
+    ]);
+
+    const memories = await listMemories(20);
+    expect(memories).toHaveLength(1);
+    expect(memories[0]).toMatchObject({
+      id: existing.id,
+      category: "报名续费",
+      lifecycle: "permanent",
+    });
+  });
+
   it("更新已有记忆时返回 updated 明细", async () => {
     const memory = await createMemory({
       scope: "general",

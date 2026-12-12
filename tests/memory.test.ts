@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseMemoryExtractResponse } from "@/lib/ai/memory";
+import {
+  formatExistingMemories,
+  parseMemoryExtractResponse,
+} from "@/lib/ai/memory";
 import {
   MEMORY_MERGE_THRESHOLD,
   formatMemoriesForPrompt,
@@ -141,6 +144,15 @@ describe("selectMemoriesForPrompt", () => {
 
     expect(selected).toHaveLength(0);
   });
+
+  it("透传 sourceDate 供提取 Prompt 判断新旧", () => {
+    const selected = selectMemoriesForPrompt(
+      [memory({ id: "dated", sourceDate: "2026-11-20" })],
+      { corpus: "", students: STUDENTS },
+    );
+
+    expect(selected[0].sourceDate).toBe("2026-11-20");
+  });
 });
 
 describe("formatMemoriesForPrompt", () => {
@@ -166,6 +178,45 @@ describe("formatMemoriesForPrompt", () => {
 
     expect(text).toContain("- [陈一鸣] 数学试听课已报名。（报名续费，重要度 3）");
     expect(text).toContain("- [通用] 每周五发通知。（工作流程，重要度 2）");
+  });
+});
+
+describe("formatExistingMemories", () => {
+  it("输出生命周期与来源日期，无日期时省略", () => {
+    const text = formatExistingMemories([
+      {
+        id: "1",
+        scope: "student",
+        studentName: "陈一鸣",
+        category: "报名续费",
+        content: "数学试听课已报名。",
+        importance: 3,
+        lifecycle: "permanent",
+        sourceDate: "2026-11-27",
+      },
+      {
+        id: "2",
+        scope: "general",
+        studentName: null,
+        category: "工作流程",
+        content: "每周五发通知。",
+        importance: 1,
+        lifecycle: "ephemeral",
+        sourceDate: null,
+      },
+    ]);
+
+    expect(text).toContain(
+      "id=1 | [陈一鸣] | 报名续费 | 数学试听课已报名。 | 重要度 3 | 长期 | 来源日期 2026-11-27",
+    );
+    expect(text).toContain(
+      "id=2 | [通用] | 工作流程 | 每周五发通知。 | 重要度 1 | 阶段性",
+    );
+    expect(text).not.toContain("来源日期 null");
+  });
+
+  it("没有已有记忆时返回占位文案", () => {
+    expect(formatExistingMemories([])).toBe("暂无已有记忆。");
   });
 });
 

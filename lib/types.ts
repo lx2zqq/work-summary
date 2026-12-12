@@ -135,6 +135,7 @@ export type MemoryPromptItem = {
   content: string;
   importance: number;
   lifecycle?: MemoryLifecycle;
+  sourceDate?: string | null;
 };
 
 /** 记忆提取接口返回的单条新增/更新记录，供前端直接展示 */

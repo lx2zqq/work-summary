@@ -20,6 +20,7 @@ import { todayISO } from "@/lib/date";
 import { normalizeDraft } from "@/lib/draft";
 import type { ExtractedMemory, StudentInput } from "@/lib/schema";
 import {
+  MEMORY_CROSS_CATEGORY_MERGE_THRESHOLD,
   MEMORY_MERGE_THRESHOLD,
   hasSameMemoryContent,
   memorySimilarity,
@@ -146,16 +147,23 @@ function mapReview(
 ): ReviewRecord {
   const draft = row.draft ? normalizeDraft(row.draft) : emptyDraft();
 
+  // 追问阶段不展示半成品正文；旧数据没有 draft 内容时回退到数据库里的 finalText
+  let finalText = row.finalText;
+
+  if (settings) {
+    if (draft.questions.length > 0) {
+      finalText = "";
+    } else if (hasDraftContent(draft)) {
+      finalText = renderReview(draft, row.reviewDate, settings);
+    }
+  }
+
   return {
     id: row.id,
     reviewDate: row.reviewDate,
     rawInput: row.rawInput,
     draft,
-    finalText: settings
-      ? draft.questions.length === 0 && hasDraftContent(draft)
-        ? renderReview(draft, row.reviewDate, settings)
-        : ""
-      : row.finalText,
+    finalText,
     style: row.style,
     conversation: Array.isArray(row.conversation) ? row.conversation : [],
     round: row.round ?? 0,
@@ -1106,19 +1114,24 @@ export async function saveExtractedMemories(input: {
 
       if (duplicate) continue;
 
-      // 模型没按 id 更新时，用相似度兜底合并同一件事的不同说法
+      // 模型没按 id 更新时，用相似度兜底合并同一件事的不同说法。
+      // 同分类保持较低阈值；跨分类可能是同一件事被分到不同栏目，阈值略高也合并。
       const similar = working
         .filter(
           (memory) =>
-            memory.scope === item.scope &&
-            memory.category === item.category &&
-            sameStudent(memory, resolved),
+            memory.scope === item.scope && sameStudent(memory, resolved),
         )
         .map((memory) => ({
           memory,
           score: memorySimilarity(memory.content, item.content),
         }))
-        .filter((entry) => entry.score >= MEMORY_MERGE_THRESHOLD)
+        .filter((entry) => {
+          const threshold =
+            entry.memory.category === item.category
+              ? MEMORY_MERGE_THRESHOLD
+              : MEMORY_CROSS_CATEGORY_MERGE_THRESHOLD;
+          return entry.score >= threshold;
+        })
         .sort((a, b) => b.score - a.score)[0]?.memory;
 
       if (similar) {

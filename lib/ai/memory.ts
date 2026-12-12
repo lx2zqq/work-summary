@@ -61,8 +61,13 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 - 学生：性格与情绪特点、课时进度、重要承诺、长期目标。
 - 通用：校区流程/规定、反复出现的问题、有效的工作方法、长期目标。
 
+【时间换算】
+- 正文里的“明天、次日、本周六、下周、两天后”等相对时间，必须结合【今天日期】换算成具体日期（如“12月12日”）再写入 content，不要保留会很快过期的相对时间。
+
 【不要提取】
 - 当天的一次性动作：发通知、打印资料、临时排课、某次错题录入等，除非它形成了长期规则或结论。
+- 【日常工作复盘】栏里的泛化反思或 AI 改进建议，例如“服务还可以更细”“需加强家校沟通”；除非原文明确是已落地的校区制度或长期做法。
+- 常规流水账（如“正常上课、反馈良好”），以及已经完成的一次性请假。
 - 泛化的学管工作要求，例如“需持续关注”“需跟进落实”“需同步家长进展/课后任务/配合建议”等；除非原文写明了具体学生、学科、事项或时间。
 - 固定话术、服务理念、空泛反思。
 - 猜测、未确认的信息、临时情绪。
@@ -72,8 +77,8 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 复盘：林小满妈妈希望每周五微信同步一次作业完成情况，她更关注数学错题。
 返回：{"memories":[{"id":null,"scope":"student","studentName":"林小满","category":"家长沟通","content":"妈妈希望每周五微信同步作业情况，重点关注数学错题。","importance":2,"lifecycle":"permanent"}]}
 
-复盘：陈一鸣周六下午的数学课临时调到周日上午，已经跟家长确认。
-返回：{"memories":[{"id":null,"scope":"student","studentName":"陈一鸣","category":"课时排课","content":"周六数学课临时调到周日上午。","importance":2,"lifecycle":"ephemeral","ttlDays":7}]}
+复盘（假设【今天日期】是 12月10日）：陈一鸣本周六下午的数学课临时调到周日上午，已经跟家长确认。
+返回：{"memories":[{"id":null,"scope":"student","studentName":"陈一鸣","category":"课时排课","content":"陈一鸣的数学课由12月12日下午调整到12月13日上午，已跟家长确认。","importance":2,"lifecycle":"ephemeral","ttlDays":7}]}
 
 复盘：本周继续关注学生学习状态，及时同步家长进展。
 返回：{"memories":[]}（这是泛化要求，没有具体对象，不要提取）
@@ -83,9 +88,13 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 - 不要同时保留旧状态（例如已有“已交费”，今天变成“已续费”，要更新同一条，不要新增一条）。
 - 只有确实是新事实时，id 才返回 null。
 
+【合并规则】
+- 同一学生的同一件事只写一条记忆，不要拆成跨分类的两条。例如：某次试听课的排课与报名进展合并为一条；寒假班的沟通与回访约定合并为一条。
+
 【生命周期】
 - lifecycle=permanent：长期有效。学生性格、学习习惯、薄弱学科规律、家长长期沟通偏好、校区固定流程、长期目标。
 - lifecycle=ephemeral：阶段性有效。本周待办、某次具体考试/活动/补课安排、临时请假、单次跟进事项。
+- importance=1 的单次跟进事项必须标为 lifecycle=ephemeral。
 - ttlDays：仅 ephemeral 时填写建议有效天数，可取 3、7、14，默认 7；permanent 填 null 或不填。
 - 判断不准时选 permanent，避免把长期信息误归档。
 
@@ -93,7 +102,7 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 - scope：有明确学生就填 student，否则 general。
 - studentName：student 时填学生在【学生名单】里的名字；名单里没有的，保留复盘里出现的名字。
 - category：只能是 学习习惯、成绩薄弱点、家长沟通、报名续费、课时排课、性格情绪、工作流程、长期目标、其他。
-- content：不超过 60 个汉字，客观、简短、可复用，不要写“今天”。
+- content：不超过 60 个汉字，客观、简短、可复用；不要写“今天”，相对时间按【时间换算】改成具体日期。
 - importance：1=一般，2=重要，3=非常重要。
 - lifecycle：permanent 或 ephemeral，按上面的生命周期规则判断。
 - ttlDays：ephemeral 时给建议有效天数，permanent 填 null。
@@ -103,7 +112,7 @@ const MEMORY_RULES = `你是“学管部工作复盘”的长期记忆整理助�
 【输出 JSON 结构】
 ${OUTPUT_SCHEMA}`;
 
-function formatExistingMemories(memories: MemoryPromptItem[]): string {
+export function formatExistingMemories(memories: MemoryPromptItem[]): string {
   if (memories.length === 0) return "暂无已有记忆。";
 
   return memories
@@ -112,7 +121,13 @@ function formatExistingMemories(memories: MemoryPromptItem[]): string {
         memory.scope === "student"
           ? memory.studentName || "未关联学生"
           : "通用";
-      return `- id=${memory.id} | [${who}] | ${memory.category} | ${memory.content} | 重要度 ${memory.importance}`;
+      const lifecycle =
+        memory.lifecycle === "ephemeral" ? "阶段性" : "长期";
+      // 没有来源日期时省略该字段，避免模型把 null 当成有效日期
+      const sourceDate = memory.sourceDate
+        ? ` | 来源日期 ${memory.sourceDate}`
+        : "";
+      return `- id=${memory.id} | [${who}] | ${memory.category} | ${memory.content} | 重要度 ${memory.importance} | ${lifecycle}${sourceDate}`;
     })
     .join("\n");
 }

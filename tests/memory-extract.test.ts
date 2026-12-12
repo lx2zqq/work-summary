@@ -1,6 +1,49 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import path from "node:path";
 import type OpenAI from "openai";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle, type PgliteDatabase } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import * as schema from "@/lib/db/schema";
+
+const aiMock = vi.hoisted(() => ({ create: vi.fn() }));
+
+vi.mock("server-only", () => ({}));
+
+// 路由测试只关心业务分支，鉴权统一放行；其余响应工具保持真实实现
+vi.mock("@/lib/api-helpers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-helpers")>();
+  return {
+    ...actual,
+    requireApiSession: async () => null,
+  };
+});
+
+// 路由内部自建 client，这里用假 client 截获实际发送给模型的正文
+vi.mock("@/lib/ai/deepseek", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/deepseek")>();
+  return {
+    ...actual,
+    createClient: () =>
+      ({
+        chat: { completions: { create: aiMock.create } },
+      }) as unknown as OpenAI,
+  };
+});
+
+import { POST as extractRoute } from "@/app/api/memories/extract/route";
 import { extractMemories } from "@/lib/ai/memory";
+import { renderReview } from "@/lib/template";
+import { DEFAULT_SETTINGS, emptyDraft } from "@/lib/types";
 
 function completion(content: string, finishReason = "stop") {
   return {
@@ -44,6 +87,38 @@ const VALID_RESPONSE = JSON.stringify({
       importance: 2,
     },
   ],
+});
+
+let pglite: PGlite;
+let db: PgliteDatabase<typeof schema>;
+
+beforeAll(async () => {
+  pglite = new PGlite();
+  db = drizzle(pglite, { schema });
+  await migrate(db, {
+    migrationsFolder: path.join(process.cwd(), "drizzle"),
+  });
+
+  // 复用 getDb 的全局缓存，让路由直接使用内存库
+  (globalThis as unknown as { __reviewDb?: typeof db }).__reviewDb = db;
+});
+
+afterAll(async () => {
+  delete (globalThis as unknown as { __reviewDb?: typeof db }).__reviewDb;
+  await pglite.close();
+});
+
+beforeEach(async () => {
+  await db.delete(schema.usageEvents);
+  await db.delete(schema.reviews);
+  await db.delete(schema.memories);
+  await db.delete(schema.students);
+  await db.delete(schema.settings);
+
+  aiMock.create.mockReset();
+  aiMock.create.mockResolvedValue(
+    completion(JSON.stringify({ memories: [] })),
+  );
 });
 
 describe("extractMemories 重试", () => {
@@ -145,5 +220,77 @@ describe("extractMemories 重试", () => {
       extractMemories(INPUT, { client, signal: controller.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/memories/extract", () => {
+  const DATE = "2026-12-12";
+
+  function request(ip: string) {
+    return new Request("http://localhost/api/memories/extract", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-real-ip": ip,
+      },
+      body: JSON.stringify({ date: DATE }),
+    });
+  }
+
+  function sentUserMessage(): string {
+    const payload = aiMock.create.mock.calls[0]?.[0] as
+      | { messages: Array<{ role: string; content: string }> }
+      | undefined;
+    return (
+      payload?.messages.find((message) => message.role === "user")?.content ??
+      ""
+    );
+  }
+
+  it("有草稿时去掉每日固定话术再送进模型", async () => {
+    const draft = emptyDraft();
+    draft.sections.xueqing = ["陈一鸣数学错题已讲解两道。"];
+    draft.sections.richang = [
+      "今天服务还可以再细一点，明天提前把资料准备好。",
+    ];
+
+    await db.insert(schema.reviews).values({
+      reviewDate: DATE,
+      rawInput: "原始记录",
+      draft,
+      finalText: "",
+    });
+
+    const response = await extractRoute(request("10.1.0.1"));
+
+    expect(response.status).toBe(200);
+
+    const expected = renderReview(draft, DATE, {
+      ...DEFAULT_SETTINGS,
+      showFixedPhrase: false,
+    });
+    const withPhrases = renderReview(draft, DATE, DEFAULT_SETTINGS);
+
+    expect(withPhrases).not.toBe(expected);
+
+    const userMessage = sentUserMessage();
+    expect(userMessage).toContain(expected);
+    expect(userMessage).not.toContain(withPhrases);
+  });
+
+  it("旧数据没有草稿内容时回退到已保存的 finalText", async () => {
+    await db.insert(schema.reviews).values({
+      reviewDate: DATE,
+      rawInput: "旧版记录",
+      draft: emptyDraft(),
+      finalText: "旧版正文：陈一鸣数学课已调整到周日上午。",
+    });
+
+    const response = await extractRoute(request("10.1.0.2"));
+
+    expect(response.status).toBe(200);
+    expect(sentUserMessage()).toContain(
+      "旧版正文：陈一鸣数学课已调整到周日上午。",
+    );
   });
 });
