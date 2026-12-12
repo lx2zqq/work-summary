@@ -2,6 +2,13 @@ import type { QAPair, ReviewDraft, ReviewStyle } from "@/lib/types";
 
 export type LoadingKind = "questions" | "final" | "date" | null;
 
+/** 复盘首页跨路由保留的展开状态，live 与 demo 使用各自的 pageKey */
+export type WorkspacePageState = {
+  archiveBannerExpanded: boolean;
+  followUpCollapsed: boolean;
+  followUpExpanded: boolean;
+};
+
 export type SavePayload = {
   date: string;
   rawInput: string;

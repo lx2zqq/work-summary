@@ -22,6 +22,12 @@ type Props = {
   archiveMemory?: (id: string) => Promise<unknown>;
   /** 生成或切日期间禁用「记入今天」 */
   addDisabled?: boolean;
+  /** 受控收起状态；不传时沿用组件内部状态 */
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  /** 受控「展开其余」状态；不传时沿用组件内部状态 */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 };
 
 /**
@@ -34,9 +40,15 @@ export function FollowUpRemindersCard({
   onArchived,
   archiveMemory,
   addDisabled = false,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: Props) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const collapsed = controlledCollapsed ?? uncontrolledCollapsed;
+  const expanded = controlledExpanded ?? uncontrolledExpanded;
   const [archivedIds, setArchivedIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -59,6 +71,24 @@ export function FollowUpRemindersCard({
   const shown = expanded ? visible : visible.slice(0, DEFAULT_VISIBLE);
   const hiddenCount = visible.length - shown.length;
   const busy = busyId !== null;
+
+  function handleToggleCollapsed() {
+    const next = !collapsed;
+
+    if (controlledCollapsed === undefined) {
+      setUncontrolledCollapsed(next);
+    }
+    onCollapsedChange?.(next);
+  }
+
+  function handleToggleExpanded() {
+    const next = !expanded;
+
+    if (controlledExpanded === undefined) {
+      setUncontrolledExpanded(next);
+    }
+    onExpandedChange?.(next);
+  }
 
   async function handleArchive(memory: Memory) {
     if (archiveLockRef.current) return;
@@ -123,7 +153,7 @@ export function FollowUpRemindersCard({
 
         <button
           type="button"
-          onClick={() => setCollapsed((value) => !value)}
+          onClick={handleToggleCollapsed}
           aria-expanded={!collapsed}
           className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ink-soft underline-offset-2 hover:underline"
         >
@@ -205,7 +235,7 @@ export function FollowUpRemindersCard({
           {hiddenCount > 0 || (expanded && visible.length > DEFAULT_VISIBLE) ? (
             <button
               type="button"
-              onClick={() => setExpanded((value) => !value)}
+              onClick={handleToggleExpanded}
               className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-ink-soft underline-offset-2 hover:underline"
             >
               {expanded ? "收起列表" : `展开其余 ${hiddenCount} 条`}

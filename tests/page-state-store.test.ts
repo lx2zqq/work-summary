@@ -39,16 +39,56 @@ describe("page state store", () => {
     expect(getPageScrollY("students")).toBe(0);
   });
 
+  it("工作台展开状态按 live 与 demo 的 key 隔离", () => {
+    setPageState("workspace", {
+      archiveBannerExpanded: true,
+      followUpCollapsed: false,
+      followUpExpanded: true,
+    });
+    setPageState("demo:workspace", {
+      archiveBannerExpanded: false,
+      followUpCollapsed: true,
+      followUpExpanded: false,
+    });
+
+    expect(getPageState("workspace")).toEqual({
+      archiveBannerExpanded: true,
+      followUpCollapsed: false,
+      followUpExpanded: true,
+    });
+    expect(getPageState("demo:workspace")).toEqual({
+      archiveBannerExpanded: false,
+      followUpCollapsed: true,
+      followUpExpanded: false,
+    });
+  });
+
   it("resetPageStateStore 清空所有页面状态", () => {
     setPageState("history", { query: "复盘" });
     setPageScrollY("history", 480);
     setPageState("demo:weekly", { weekStart: "2026-12-07" });
+    setPageState("workspace", {
+      archiveBannerExpanded: true,
+      followUpCollapsed: true,
+      followUpExpanded: true,
+    });
+    setPageScrollY("workspace", 260);
+    setPageState("demo:workspace", {
+      archiveBannerExpanded: false,
+      followUpCollapsed: false,
+      followUpExpanded: true,
+    });
+    setPageScrollY("demo:workspace", 120);
 
     resetPageStateStore();
 
     expect(getPageState("history")).toBeNull();
     expect(getPageScrollY("history")).toBe(0);
     expect(getPageState("demo:weekly")).toBeNull();
+    expect(getPageState("workspace")).toBeNull();
+    expect(getPageScrollY("workspace")).toBe(0);
+    expect(getPageState("demo:workspace")).toBeNull();
+    expect(getPageScrollY("demo:workspace")).toBe(0);
   });
 
   it("非法滚动位置不会覆盖已有值", () => {

@@ -12,6 +12,10 @@ import {
 import { toast } from "sonner";
 import { Segmented } from "@/components/ui/segmented";
 import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
+import {
   answersFromConversation,
   type QuestionAnswer,
 } from "@/lib/answers";
@@ -50,6 +54,7 @@ import {
   isMemoryExtracting,
   subscribeMemoryExtraction,
 } from "@/lib/memory-extract-store";
+import { getPageState } from "@/lib/page-state-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { invalidateRouterCache } from "@/lib/router-cache";
 import { setSelectedDate } from "@/lib/selected-date";
@@ -83,6 +88,7 @@ import type { SaveStatus } from "./workspace-date";
 import {
   QUESTION_LOADING_MESSAGES,
   type LoadingKind,
+  type WorkspacePageState,
 } from "./workspace-shared";
 
 type MemoryExtractResponse = {
@@ -237,6 +243,31 @@ export function Workspace({
   );
   const [editorOpen, setEditorOpen] = useState(false);
   const [hydratedDate, setHydratedDate] = useState(initialDate);
+
+  const pageKey = "workspace";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedPageState = useMemo(
+    () => getPageState<WorkspacePageState>(pageKey),
+    [pageKey],
+  );
+  const [archiveBannerExpanded, setArchiveBannerExpanded] = useState(
+    savedPageState?.archiveBannerExpanded ?? false,
+  );
+  const [followUpCollapsed, setFollowUpCollapsed] = useState(
+    savedPageState?.followUpCollapsed ?? false,
+  );
+  const [followUpExpanded, setFollowUpExpanded] = useState(
+    savedPageState?.followUpExpanded ?? false,
+  );
+
+  usePersistedPageState(pageKey, {
+    archiveBannerExpanded,
+    followUpCollapsed,
+    followUpExpanded,
+  });
+
+  // 首屏内容来自服务端 props，滚动恢复不等待待归档横幅等补充数据
+  usePageScrollState(pageKey);
 
   useEffect(() => {
     dateRef.current = date;
@@ -1022,6 +1053,8 @@ export function Workspace({
         <MemoryArchiveBanner
           memories={pendingMemories}
           busyId={pendingMemoryBusyId}
+          expanded={archiveBannerExpanded}
+          onExpandedChange={setArchiveBannerExpanded}
           onKeep={(id) => {
             void handlePendingMemoryAction(id, "keep_permanent");
           }}
@@ -1111,6 +1144,10 @@ export function Workspace({
               onAddToToday={handleAddFollowUpToToday}
               onArchived={handleFollowUpArchived}
               addDisabled={loading}
+              collapsed={followUpCollapsed}
+              onCollapsedChange={setFollowUpCollapsed}
+              expanded={followUpExpanded}
+              onExpandedChange={setFollowUpExpanded}
             />
           ) : null}
         </div>

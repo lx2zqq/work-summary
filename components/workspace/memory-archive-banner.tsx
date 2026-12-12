@@ -29,6 +29,9 @@ type Props = {
   busyId: string | null;
   onKeep: (id: string) => void;
   onArchive: (id: string) => void;
+  /** 受控展开状态；不传时沿用组件内部状态 */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 };
 
 /**
@@ -40,8 +43,20 @@ export function MemoryArchiveBanner({
   busyId,
   onKeep,
   onArchive,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const expanded = controlledExpanded ?? uncontrolledExpanded;
+
+  function handleToggleExpanded() {
+    const next = !expanded;
+
+    if (controlledExpanded === undefined) {
+      setUncontrolledExpanded(next);
+    }
+    onExpandedChange?.(next);
+  }
 
   if (memories.length === 0) return null;
 
@@ -63,7 +78,7 @@ export function MemoryArchiveBanner({
 
         <button
           type="button"
-          onClick={() => setExpanded((value) => !value)}
+          onClick={handleToggleExpanded}
           className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-warning-deep underline-offset-2 hover:underline"
           aria-expanded={expanded}
         >

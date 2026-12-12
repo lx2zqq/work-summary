@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useDemo } from "@/components/demo/demo-provider";
 import { Segmented } from "@/components/ui/segmented";
@@ -9,6 +9,11 @@ import { DraftEditor } from "@/components/workspace/draft-editor";
 import { FollowUpRemindersCard } from "@/components/workspace/followup-reminders-card";
 import { QuestionsCard } from "@/components/workspace/questions-card";
 import { RawInputCard } from "@/components/workspace/raw-input-card";
+import type { WorkspacePageState } from "@/components/workspace/workspace-shared";
+import {
+  usePageScrollState,
+  usePersistedPageState,
+} from "@/hooks/use-page-state";
 import { copyText } from "@/lib/clipboard";
 import {
   DEMO_DRAFT_CONCISE,
@@ -22,6 +27,7 @@ import {
   formatFollowUpInputLine,
   selectUpcomingFollowUpMemories,
 } from "@/lib/memory";
+import { getPageState } from "@/lib/page-state-store";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
 import {
@@ -64,6 +70,31 @@ export function DemoWorkspace() {
   const [loadingMessage, setLoadingMessage] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("input");
+
+  const pageKey = "demo:workspace";
+  // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
+  const savedPageState = useMemo(
+    () => getPageState<WorkspacePageState>(pageKey),
+    [pageKey],
+  );
+  // 演示模式暂无待归档横幅，保留同构字段，与 live 页面共用状态结构
+  const [archiveBannerExpanded] = useState(
+    savedPageState?.archiveBannerExpanded ?? false,
+  );
+  const [followUpCollapsed, setFollowUpCollapsed] = useState(
+    savedPageState?.followUpCollapsed ?? false,
+  );
+  const [followUpExpanded, setFollowUpExpanded] = useState(
+    savedPageState?.followUpExpanded ?? false,
+  );
+
+  usePersistedPageState(pageKey, {
+    archiveBannerExpanded,
+    followUpCollapsed,
+    followUpExpanded,
+  });
+  usePageScrollState(pageKey);
+
   // 记录上次生成用的流水账，用来判断左侧按钮是否该恢复炭黑
   const [baseline, setBaseline] = useState(rawInput.trim());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,6 +265,10 @@ export function DemoWorkspace() {
                 memoryStore.setLifecycle(id, "archive")
               }
               addDisabled={loading}
+              collapsed={followUpCollapsed}
+              onCollapsedChange={setFollowUpCollapsed}
+              expanded={followUpExpanded}
+              onExpandedChange={setFollowUpExpanded}
             />
           ) : null}
         </div>
