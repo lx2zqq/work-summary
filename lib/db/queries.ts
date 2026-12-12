@@ -500,23 +500,6 @@ export async function deleteReview(id: string): Promise<boolean> {
   return Boolean(row);
 }
 
-/** 学生页只要日期和正文，不需要重渲染整份草稿 */
-export async function listReviewSnippets(
-  limit = 500,
-): Promise<Array<{ id: string; reviewDate: string; finalText: string }>> {
-  const rows = await getDb()
-    .select({
-      id: reviews.id,
-      reviewDate: reviews.reviewDate,
-      finalText: reviews.finalText,
-    })
-    .from(reviews)
-    .orderBy(desc(reviews.reviewDate))
-    .limit(limit);
-
-  return rows.filter((row) => row.finalText.trim().length > 0);
-}
-
 export async function listReviews(
   limit = 50,
   beforeDate?: string,
