@@ -6,6 +6,7 @@ import { useDemo } from "@/components/demo/demo-provider";
 import { Segmented } from "@/components/ui/segmented";
 import { DraftCard } from "@/components/workspace/draft-card";
 import { DraftEditor } from "@/components/workspace/draft-editor";
+import { FollowUpRemindersCard } from "@/components/workspace/followup-reminders-card";
 import { QuestionsCard } from "@/components/workspace/questions-card";
 import { RawInputCard } from "@/components/workspace/raw-input-card";
 import { copyText } from "@/lib/clipboard";
@@ -16,12 +17,18 @@ import {
   DEMO_THINKING_MS,
 } from "@/lib/demo-data";
 import { clearFollowUpDraft } from "@/lib/followup-draft-store";
+import {
+  appendFollowUpInputLine,
+  formatFollowUpInputLine,
+  selectUpcomingFollowUpMemories,
+} from "@/lib/memory";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
 import {
   MAX_FOLLOW_UP_ROUNDS,
   emptyDraft,
   hasDraftContent,
+  type Memory,
   type MemoryPromptItem,
   type ReviewDraft,
   type ReviewStyle,
@@ -46,6 +53,7 @@ export function DemoWorkspace() {
     settings,
     workspace,
     setWorkspace,
+    memoryStore,
     addDemoReview,
   } = useDemo();
 
@@ -135,6 +143,20 @@ export function DemoWorkspace() {
     lifecycle: memory.lifecycle,
   }));
 
+  const followUpMemories = settings.enableMemory
+    ? selectUpcomingFollowUpMemories(memories, { limit: 6 })
+    : [];
+
+  function handleAddFollowUpToToday(memory: Memory) {
+    setWorkspace({
+      rawInput: appendFollowUpInputLine(
+        rawInput,
+        formatFollowUpInputLine(memory),
+      ),
+    });
+    toast.success("已记入今天的流水账");
+  }
+
   async function handleCopy() {
     const ok = await copyText(finalText);
 
@@ -199,6 +221,16 @@ export function DemoWorkspace() {
             demoMode
             dateReadOnly
           />
+
+          {settings.enableMemory ? (
+            <FollowUpRemindersCard
+              memories={followUpMemories}
+              onAddToToday={handleAddFollowUpToToday}
+              archiveMemory={(id) =>
+                memoryStore.setLifecycle(id, "archive")
+              }
+            />
+          ) : null}
         </div>
 
         <div

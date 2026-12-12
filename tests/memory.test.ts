@@ -5,6 +5,8 @@ import {
 } from "@/lib/ai/memory";
 import {
   MEMORY_MERGE_THRESHOLD,
+  appendFollowUpInputLine,
+  formatFollowUpInputLine,
   formatMemoriesForPrompt,
   formatMemoryRemaining,
   hasSameMemoryContent,
@@ -15,6 +17,7 @@ import {
   resolveMemoryExpiry,
   resolveMemoryStudent,
   selectMemoriesForPrompt,
+  selectUpcomingFollowUpMemories,
   sortMemoriesByTime,
 } from "@/lib/memory";
 import type { Memory, Student } from "@/lib/types";
@@ -639,5 +642,86 @@ describe("formatMemoryRemaining", () => {
   it("没有过期时间或格式异常时返回空串", () => {
     expect(formatMemoryRemaining(null, now)).toBe("");
     expect(formatMemoryRemaining("not-a-date", now)).toBe("");
+  });
+});
+
+describe("selectUpcomingFollowUpMemories", () => {
+  const now = new Date("2026-11-27T10:00:00.000Z");
+
+  it("筛选活跃未过期的阶段性记忆，按到期时间和重要度排序", () => {
+    const memories = [
+      memory({
+        id: "later",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-30T09:00:00.000Z",
+        importance: 3,
+      }),
+      memory({
+        id: "soon-low",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-28T09:00:00.000Z",
+        importance: 1,
+      }),
+      memory({
+        id: "soon-high",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-28T09:00:00.000Z",
+        importance: 3,
+      }),
+      memory({ id: "permanent" }),
+      memory({
+        id: "expired",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-27T09:00:00.000Z",
+      }),
+      memory({
+        id: "archived",
+        status: "archived",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-28T09:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      selectUpcomingFollowUpMemories(memories, { now }).map((item) => item.id),
+    ).toEqual(["soon-high", "soon-low", "later"]);
+
+    expect(
+      selectUpcomingFollowUpMemories(memories, { now, limit: 2 }).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["soon-high", "soon-low"]);
+  });
+});
+
+describe("follow-up input line", () => {
+  it("按学生或通用生成跟进句", () => {
+    expect(
+      formatFollowUpInputLine({
+        scope: "student",
+        studentName: "陈一鸣",
+        content: " 家长还在考虑报名。 ",
+      }),
+    ).toBe("跟进陈一鸣：家长还在考虑报名。");
+
+    expect(
+      formatFollowUpInputLine({
+        scope: "general",
+        studentName: null,
+        content: "周五前提交续费名单。",
+      }),
+    ).toBe("跟进：周五前提交续费名单。");
+  });
+
+  it("已有流水账时另起一行追加", () => {
+    const line = "跟进陈一鸣：家长还在考虑报名。";
+
+    expect(appendFollowUpInputLine("", line)).toBe(line);
+    expect(appendFollowUpInputLine("今天上了两节课。", line)).toBe(
+      `今天上了两节课。\n${line}`,
+    );
+    expect(appendFollowUpInputLine("今天上了两节课。\n", line)).toBe(
+      `今天上了两节课。\n${line}`,
+    );
   });
 });

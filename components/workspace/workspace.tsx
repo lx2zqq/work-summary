@@ -27,7 +27,11 @@ import {
   rememberUsedMemories,
   subscribeUsedMemories,
 } from "@/lib/generation-store";
-import { isMemoryExtractionStale } from "@/lib/memory";
+import {
+  appendFollowUpInputLine,
+  formatFollowUpInputLine,
+  isMemoryExtractionStale,
+} from "@/lib/memory";
 import {
   createMemoryExtractSignature,
   runAutoMemoryExtract,
@@ -66,6 +70,7 @@ import {
 import { cn } from "@/lib/utils";
 import { DraftCard } from "./draft-card";
 import { DraftEditor } from "./draft-editor";
+import { FollowUpRemindersCard } from "./followup-reminders-card";
 import { QuestionsCard } from "./questions-card";
 import { RawInputCard } from "./raw-input-card";
 import { MemoryArchiveBanner } from "./memory-archive-banner";
@@ -92,6 +97,7 @@ type Props = {
   initialReview: ReviewRecord | null;
   initialStudents: Student[];
   initialSettings: AppSettings;
+  initialFollowUpMemories: Memory[];
 };
 
 export function Workspace({
@@ -99,6 +105,7 @@ export function Workspace({
   initialReview,
   initialStudents,
   initialSettings,
+  initialFollowUpMemories,
 }: Props) {
   const router = useRouter();
   const initialJob = getGenerationJob();
@@ -153,6 +160,9 @@ export function Workspace({
   const [pendingMemoryBusyId, setPendingMemoryBusyId] = useState<
     string | null
   >(null);
+  const [followUpMemories, setFollowUpMemories] = useState(
+    initialFollowUpMemories,
+  );
   // 本轮用到的记忆按日期缓存，切页回来仍能从 store 恢复
   const usedMemories = useSyncExternalStore(
     subscribeUsedMemories,
@@ -386,6 +396,23 @@ export function Workspace({
     initialArchived: Boolean(initialReview?.finalText.trim()),
     activeJobIdRef,
   });
+
+  const handleAddFollowUpToToday = useCallback(
+    (memory: Memory) => {
+      const line = formatFollowUpInputLine(memory);
+
+      setRawInput((current) => appendFollowUpInputLine(current, line));
+      markDirty();
+      toast.success("已记入今天的流水账");
+    },
+    [markDirty],
+  );
+
+  const handleFollowUpArchived = useCallback((id: string) => {
+    setFollowUpMemories((previous) =>
+      previous.filter((memory) => memory.id !== id),
+    );
+  }, []);
 
   const applyReviewRecord = useCallback(
     (review: ReviewRecord | null) => {
@@ -1062,6 +1089,14 @@ export function Workspace({
               void handleArchive();
             }}
           />
+
+          {initialSettings.enableMemory ? (
+            <FollowUpRemindersCard
+              memories={followUpMemories}
+              onAddToToday={handleAddFollowUpToToday}
+              onArchived={handleFollowUpArchived}
+            />
+          ) : null}
         </div>
 
         <div

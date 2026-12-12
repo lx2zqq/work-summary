@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   and,
+  asc,
   count,
   desc,
   eq,
@@ -738,6 +739,30 @@ export async function listPendingArchiveMemories(
     .where(eq(memories.status, "pending_archive"))
     .orderBy(memories.archiveAfter)
     .limit(limit);
+
+  return rows.map(mapMemory);
+}
+
+/**
+ * 首页「近期跟进」：仍有效且快到期的阶段性记忆。
+ * 到期时间升序，同一天到期的优先展示重要度高的。
+ */
+export async function listUpcomingFollowUpMemories(
+  limit = 6,
+): Promise<Memory[]> {
+  const rows = await getDb()
+    .select()
+    .from(memories)
+    .where(
+      and(
+        eq(memories.status, "active"),
+        eq(memories.lifecycle, "ephemeral"),
+        isNotNull(memories.expiresAt),
+        gt(memories.expiresAt, new Date()),
+      ),
+    )
+    .orderBy(asc(memories.expiresAt), desc(memories.importance))
+    .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_MEMORY_PAGE));
 
   return rows.map(mapMemory);
 }

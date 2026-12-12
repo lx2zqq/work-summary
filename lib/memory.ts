@@ -92,6 +92,62 @@ export function formatMemoryRemaining(
 }
 
 /**
+ * 首页「近期跟进」的本地筛选口径，和 listUpcomingFollowUpMemories 保持一致。
+ * 演示页没有数据库，用它从内存记忆里挑出同样的数据。
+ */
+export function selectUpcomingFollowUpMemories(
+  memories: Memory[],
+  options: { limit?: number; now?: Date } = {},
+): Memory[] {
+  const limit = Math.max(0, Math.trunc(options.limit ?? 6));
+  const now = (options.now ?? new Date()).getTime();
+
+  return memories
+    .filter((memory) => {
+      if (
+        memory.status !== "active" ||
+        memory.lifecycle !== "ephemeral" ||
+        !memory.expiresAt
+      ) {
+        return false;
+      }
+
+      const expiresAt = new Date(memory.expiresAt).getTime();
+      return Number.isFinite(expiresAt) && expiresAt > now;
+    })
+    .sort(
+      (a, b) =>
+        (a.expiresAt ?? "").localeCompare(b.expiresAt ?? "") ||
+        b.importance - a.importance,
+    )
+    .slice(0, limit);
+}
+
+/** 把阶段性记忆转成可直接追加进流水账的跟进句 */
+export function formatFollowUpInputLine(
+  memory: Pick<Memory, "scope" | "studentName" | "content">,
+): string {
+  const content = memory.content.trim();
+  const summary = content.length > 48 ? `${content.slice(0, 48)}…` : content;
+
+  if (memory.scope === "general") {
+    return `跟进：${summary}`;
+  }
+
+  return `跟进${memory.studentName?.trim() || "学生"}：${summary}`;
+}
+
+/** 追加到流水账；已有内容时另起一行，避免和上一句粘在一起 */
+export function appendFollowUpInputLine(
+  rawInput: string,
+  line: string,
+): string {
+  if (!rawInput.trim()) return line;
+
+  return `${rawInput}${rawInput.endsWith("\n") ? "" : "\n"}${line}`;
+}
+
+/**
  * 记忆在时间流里的展示日期：优先来源日期，否则取创建日期（上海时区）。
  * 卡片底部与排序共用，避免展示日期和排序结果对不上。
  */

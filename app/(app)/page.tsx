@@ -5,6 +5,7 @@ import {
   getReviewByDate,
   getSettings,
   listStudents,
+  listUpcomingFollowUpMemories,
 } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,9 @@ export default async function HomePage({
   const settings = await getSettings();
   const review = await getReviewByDate(reviewDate, settings);
   const students = await listStudents();
+  const followUpMemories = settings.enableMemory
+    ? await listUpcomingFollowUpMemories(6)
+    : [];
 
   return (
     <Workspace
@@ -32,6 +36,7 @@ export default async function HomePage({
       initialReview={review}
       initialStudents={students}
       initialSettings={settings}
+      initialFollowUpMemories={followUpMemories}
     />
   );
 }

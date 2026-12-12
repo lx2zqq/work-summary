@@ -14,6 +14,7 @@ import {
   listMemories,
   listPendingArchiveMemories,
   listReviews,
+  listUpcomingFollowUpMemories,
   mutateCustomPhrases,
   restoreMemory,
   saveExtractedMemories,
@@ -535,5 +536,86 @@ describe("记忆生命周期", () => {
 
     const pending = await listPendingArchiveMemories(20);
     expect(pending.map((item) => item.id)).toEqual([expired.id]);
+  });
+});
+
+describe("listUpcomingFollowUpMemories", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const baseInput = {
+    scope: "general" as const,
+    studentId: null,
+    studentName: null,
+    category: "工作流程" as const,
+    content: "跟进阶段性事项。",
+    importance: 2,
+  };
+
+  it("只返回活跃、未过期的阶段性记忆，按到期时间和重要度排序", async () => {
+    const now = Date.now();
+    const soon = new Date(now + DAY_MS).toISOString();
+    const later = new Date(now + 3 * DAY_MS).toISOString();
+
+    const laterImportant = await createMemory({
+      ...baseInput,
+      content: "三天后到期，很重要。",
+      importance: 3,
+      lifecycle: "ephemeral",
+      expiresAt: later,
+    });
+    const soonLow = await createMemory({
+      ...baseInput,
+      content: "明天到期，重要度一般。",
+      importance: 1,
+      lifecycle: "ephemeral",
+      expiresAt: soon,
+    });
+    const soonHigh = await createMemory({
+      ...baseInput,
+      content: "明天到期，很重要。",
+      importance: 3,
+      lifecycle: "ephemeral",
+      expiresAt: soon,
+    });
+
+    await createMemory({
+      ...baseInput,
+      content: "长期记忆不参与。",
+    });
+    await createMemory({
+      ...baseInput,
+      content: "已过期的阶段性记忆不参与。",
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now - DAY_MS).toISOString(),
+    });
+    const archived = await createMemory({
+      ...baseInput,
+      content: "已归档的阶段性记忆不参与。",
+      lifecycle: "ephemeral",
+      expiresAt: later,
+    });
+    await archiveMemory(archived.id);
+    const pending = await createMemory({
+      ...baseInput,
+      content: "待归档的阶段性记忆不参与。",
+      lifecycle: "ephemeral",
+      expiresAt: later,
+    });
+    await db
+      .update(schema.memories)
+      .set({ status: "pending_archive" })
+      .where(eq(schema.memories.id, pending.id));
+
+    const result = await listUpcomingFollowUpMemories(10);
+    expect(result.map((item) => item.id)).toEqual([
+      soonHigh.id,
+      soonLow.id,
+      laterImportant.id,
+    ]);
+
+    const limited = await listUpcomingFollowUpMemories(2);
+    expect(limited.map((item) => item.id)).toEqual([
+      soonHigh.id,
+      soonLow.id,
+    ]);
   });
 });
