@@ -318,6 +318,12 @@ export function StudentManager({
             )
           : [...previous, student],
       );
+      // 从详情边页唤起编辑时，同步刷新边页上的学生信息
+      if (editing) {
+        setDetailStudent((current) =>
+          current?.id === student.id ? student : current,
+        );
+      }
       setOpen(false);
       if (!editing) {
         setQuery("");
@@ -705,6 +711,21 @@ export function StudentManager({
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="student-subjects">科目</Label>
+                <Input
+                  id="student-subjects"
+                  value={form.subjects}
+                  onChange={(event) =>
+                    setForm({ ...form, subjects: event.target.value })
+                  }
+                  placeholder="数学、英语"
+                  maxLength={60}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
                 <Label htmlFor="student-status">状态</Label>
                 <Select
                   id="student-status"
@@ -723,36 +744,6 @@ export function StudentManager({
                   ))}
                 </Select>
               </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="student-subjects">科目</Label>
-              <Input
-                id="student-subjects"
-                value={form.subjects}
-                onChange={(event) =>
-                  setForm({ ...form, subjects: event.target.value })
-                }
-                placeholder="数学、英语"
-                maxLength={60}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="student-note">备注（仅自己可见）</Label>
-              <Textarea
-                id="student-note"
-                value={form.note}
-                onChange={(event) =>
-                  setForm({ ...form, note: event.target.value })
-                }
-                placeholder="比如：基础较弱，重点盯错题"
-                rows={3}
-                maxLength={300}
-              />
-            </div>
-
-            <div className="space-y-3">
               <div className="space-y-2">
                 <Label htmlFor="student-renewal-status">续费意向</Label>
                 <Select
@@ -775,19 +766,36 @@ export function StudentManager({
                   ))}
                 </Select>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="student-renewal-plan">续费计划</Label>
-                <Textarea
-                  id="student-renewal-plan"
-                  value={form.renewalPlan}
-                  onChange={(event) =>
-                    setForm({ ...form, renewalPlan: event.target.value })
-                  }
-                  placeholder="记录是否计划续费、打算续什么课、切入点等"
-                  rows={3}
-                  maxLength={1000}
-                />
-              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="student-note">备注</Label>
+              <Textarea
+                id="student-note"
+                value={form.note}
+                onChange={(event) =>
+                  setForm({ ...form, note: event.target.value })
+                }
+                placeholder="比如：基础较弱，重点盯错题"
+                rows={2}
+                maxLength={300}
+                className="resize-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="student-renewal-plan">续费计划</Label>
+              <Textarea
+                id="student-renewal-plan"
+                value={form.renewalPlan}
+                onChange={(event) =>
+                  setForm({ ...form, renewalPlan: event.target.value })
+                }
+                placeholder="记录是否计划续费、打算续什么课、切入点等"
+                rows={2}
+                maxLength={1000}
+                className="resize-none"
+              />
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -825,6 +833,7 @@ export function StudentManager({
         onOpenChange={(next) => {
           if (!next) setDetailStudent(null);
         }}
+        onEdit={openEdit}
         memories={detailStudent ? memoriesFor(detailStudent) : []}
         reviews={detailStudent ? reviewsFor(detailStudent) : []}
         demoMode={demoMode}

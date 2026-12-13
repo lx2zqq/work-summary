@@ -1,6 +1,13 @@
 "use client";
 
-import { ArrowUpRight, Brain, FileText, RefreshCw } from "lucide-react";
+import {
+  ArrowUpRight,
+  Brain,
+  FileText,
+  Pencil,
+  RefreshCw,
+  StickyNote,
+} from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -35,6 +42,16 @@ const STATUS_TONE: Record<
   已结课: "stone",
 };
 
+const RENEWAL_TONE: Record<
+  RenewalStatus,
+  "orange" | "amber" | "stone" | "green"
+> = {
+  有意向: "orange",
+  观望: "amber",
+  暂不续费: "stone",
+  已续费: "green",
+};
+
 /** 父组件持有的详情缓存，避免重复打开同一学生时重复请求 */
 type DetailCache = { current: Map<string, StudentDetailData> };
 
@@ -50,17 +67,25 @@ const EMPTY_RENEWAL_DRAFT: RenewalDraftState = {
   plan: "",
 };
 
-function DetailSkeleton() {
+function StatsSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true">
-      <div className="grid grid-cols-3 rounded-xl border border-line/60 bg-cream/50 px-3 py-3">
-        {[0, 1, 2].map((item) => (
-          <div key={item} className="space-y-1.5 text-center">
-            <Skeleton className="mx-auto h-5 w-8" />
-            <Skeleton className="mx-auto h-3 w-12" />
-          </div>
-        ))}
-      </div>
+    <div
+      className="grid grid-cols-3 rounded-xl border border-line/60 bg-cream/50 px-3 py-3"
+      aria-busy="true"
+    >
+      {[0, 1, 2].map((item) => (
+        <div key={item} className="space-y-1.5 text-center">
+          <Skeleton className="mx-auto h-5 w-8" />
+          <Skeleton className="mx-auto h-3 w-12" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DetailListSkeleton() {
+  return (
+    <div className="mt-5 space-y-5" aria-busy="true">
       <div className="space-y-2">
         <Skeleton className="h-3 w-16" />
         <Skeleton className="h-16 w-full rounded-lg" />
@@ -78,6 +103,7 @@ export function StudentDetail({
   student,
   open,
   onOpenChange,
+  onEdit,
   memories,
   reviews,
   demoMode = false,
@@ -87,6 +113,7 @@ export function StudentDetail({
   student: Student | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onEdit?: (student: Student) => void;
   memories: Memory[];
   reviews: ReviewSnippet[];
   demoMode?: boolean;
@@ -106,9 +133,20 @@ export function StudentDetail({
   const [reloadKey, setReloadKey] = useState(0);
   const [renewalDraft, setRenewalDraft] =
     useState<RenewalDraftState>(EMPTY_RENEWAL_DRAFT);
+  const [renewalEditingFor, setRenewalEditingFor] = useState<string | null>(
+    null,
+  );
   const [savingRenewal, setSavingRenewal] = useState(false);
 
   const studentId = student?.id ?? null;
+
+  // 抽屉保持打开时切换学生，立即丢弃上一位学生的编辑态和未保存草稿
+  const [lastStudentId, setLastStudentId] = useState(studentId);
+  if (studentId !== lastStudentId) {
+    setLastStudentId(studentId);
+    setRenewalEditingFor(null);
+    setRenewalDraft(EMPTY_RENEWAL_DRAFT);
+  }
 
   useEffect(() => {
     if (demoMode || !open || !studentId) return;
@@ -159,12 +197,16 @@ export function StudentDetail({
     // 关闭时清掉本次请求结果和未保存的续费草稿，下次打开重新读取
     if (!next) {
       setResult(null);
+      setRenewalEditingFor(null);
       setRenewalDraft(EMPTY_RENEWAL_DRAFT);
     }
     onOpenChange(next);
   }
 
   if (!student) return null;
+
+  // 固定非空引用，供事件处理函数捕获
+  const activeStudent = student;
 
   // 切换学生或外部数据刷新时，用学生自身的值兜底，不额外写 effect
   const currentRenewalDraft: RenewalDraftState =
@@ -178,6 +220,21 @@ export function StudentDetail({
   const renewalDirty =
     currentRenewalDraft.status !== (student.renewalStatus ?? "") ||
     currentRenewalDraft.plan.trim() !== (student.renewalPlan ?? "");
+  const editingRenewal = renewalEditingFor === student.id;
+
+  function startEditingRenewal() {
+    setRenewalDraft({
+      studentId: activeStudent.id,
+      status: activeStudent.renewalStatus ?? "",
+      plan: activeStudent.renewalPlan ?? "",
+    });
+    setRenewalEditingFor(activeStudent.id);
+  }
+
+  function cancelEditingRenewal() {
+    setRenewalEditingFor(null);
+    setRenewalDraft(EMPTY_RENEWAL_DRAFT);
+  }
 
   async function handleSaveRenewal() {
     if (savingRenewal) return;
@@ -196,6 +253,7 @@ export function StudentDetail({
         status: updated.renewalStatus ?? "",
         plan: updated.renewalPlan ?? "",
       });
+      setRenewalEditingFor(null);
       toast.success("续费计划已保存");
     } catch (error) {
       // 组件卸载或请求被取消时不提示错误
@@ -233,6 +291,18 @@ export function StudentDetail({
   return (
     <Drawer open={open} onOpenChange={handleOpenChange}>
       <DrawerContent
+        actions={
+          onEdit ? (
+            <button
+              type="button"
+              aria-label="编辑学生"
+              onClick={() => onEdit(student)}
+              className="rounded-lg p-1.5 text-ink-soft transition-colors hover:bg-cream-deep hover:text-ink"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+          ) : null
+        }
         leading={
           <div
             className={cn(
@@ -255,77 +325,8 @@ export function StudentDetail({
           .filter(Boolean)
           .join(" · ") || "还没有填写年级和科目"}
       >
-        {student.note ? (
-          <p className="mb-4 text-xs leading-relaxed text-ink-soft">
-            {student.note}
-          </p>
-        ) : null}
-
-        <section className="mb-5">
-          <h3 className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
-            <RefreshCw className="h-3.5 w-3.5" />
-            续费计划
-            <span className="rounded-full bg-cream-deep px-1.5 py-0.5 text-[10px] font-normal">
-              仅自己可见
-            </span>
-          </h3>
-
-          <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
-            <Select
-              value={currentRenewalDraft.status}
-              onChange={(event) =>
-                setRenewalDraft({
-                  ...currentRenewalDraft,
-                  status: event.target.value as RenewalStatus | "",
-                })
-              }
-              className="h-9 text-xs"
-              aria-label="续费意向"
-            >
-              <option value="">未评估</option>
-              {RENEWAL_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {status}
-                </option>
-              ))}
-            </Select>
-
-            <Textarea
-              value={currentRenewalDraft.plan}
-              onChange={(event) =>
-                setRenewalDraft({
-                  ...currentRenewalDraft,
-                  plan: event.target.value,
-                })
-              }
-              placeholder="记录是否计划续费、打算续什么课、切入点等"
-              rows={3}
-              maxLength={1000}
-              className="bg-paper"
-              aria-label="续费计划"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-ink-soft tabular-nums">
-                {currentRenewalDraft.plan.length > 0
-                  ? `${currentRenewalDraft.plan.length}/1000`
-                  : null}
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={savingRenewal}
-                disabled={!renewalDirty}
-                onClick={() => void handleSaveRenewal()}
-              >
-                保存
-              </Button>
-            </div>
-          </div>
-        </section>
-
         {loading ? (
-          <DetailSkeleton />
+          <StatsSkeleton />
         ) : loadError ? (
           <div className="rounded-xl border border-line/60 bg-cream/40 px-4 py-8 text-center">
             <p className="text-xs text-ink-soft">{loadError}</p>
@@ -339,37 +340,148 @@ export function StudentDetail({
             </Button>
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-3 divide-x divide-line/70 rounded-xl border border-line/60 bg-cream/50 py-3 text-center">
-              <div>
-                <p className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums">
-                  {viewMemories.length}
-                </p>
-                <p className="mt-1 text-[10px] text-ink-soft">长期记忆</p>
-              </div>
-              <div>
-                <p className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums">
-                  {totalReviewCount}
-                </p>
-                <p className="mt-1 text-[10px] text-ink-soft">相关复盘</p>
-              </div>
-              <div>
-                <p
-                  className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums"
-                  title={
-                    lastReview ? formatDateCN(lastReview) : "还没有相关复盘"
-                  }
-                >
-                  {lastReviewShort ?? (
-                    <span className="font-sans text-sm text-ink-soft">
-                      暂无
-                    </span>
-                  )}
-                </p>
-                <p className="mt-1 text-[10px] text-ink-soft">最近跟进</p>
+          <div className="grid grid-cols-3 divide-x divide-line/70 rounded-xl border border-line/60 bg-cream/50 py-3 text-center">
+            <div>
+              <p className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums">
+                {viewMemories.length}
+              </p>
+              <p className="mt-1 text-[10px] text-ink-soft">长期记忆</p>
+            </div>
+            <div>
+              <p className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums">
+                {totalReviewCount}
+              </p>
+              <p className="mt-1 text-[10px] text-ink-soft">相关复盘</p>
+            </div>
+            <div>
+              <p
+                className="flex h-6 items-center justify-center font-serif text-xl leading-none text-ink tabular-nums"
+                title={
+                  lastReview ? formatDateCN(lastReview) : "还没有相关复盘"
+                }
+              >
+                {lastReviewShort ?? (
+                  <span className="font-sans text-sm text-ink-soft">暂无</span>
+                )}
+              </p>
+              <p className="mt-1 text-[10px] text-ink-soft">最近跟进</p>
+            </div>
+          </div>
+        )}
+
+        {student.note ? (
+          <section className="mt-5">
+            <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+              <StickyNote className="h-3.5 w-3.5" />
+              备注
+            </h3>
+            <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
+              {student.note}
+            </p>
+          </section>
+        ) : null}
+
+        <section className="mt-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
+              <RefreshCw className="h-3.5 w-3.5" />
+              续费计划
+              {student.renewalStatus ? (
+                <Badge tone={RENEWAL_TONE[student.renewalStatus]}>
+                  {student.renewalStatus}
+                </Badge>
+              ) : null}
+            </h3>
+            {editingRenewal ? null : (
+              <button
+                type="button"
+                onClick={startEditingRenewal}
+                className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+              >
+                {student.renewalStatus || student.renewalPlan
+                  ? "编辑"
+                  : "添加"}
+              </button>
+            )}
+          </div>
+
+          {editingRenewal ? (
+            <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
+              <Select
+                value={currentRenewalDraft.status}
+                onChange={(event) =>
+                  setRenewalDraft({
+                    ...currentRenewalDraft,
+                    status: event.target.value as RenewalStatus | "",
+                  })
+                }
+                className="h-9 text-xs"
+                aria-label="续费意向"
+              >
+                <option value="">未评估</option>
+                {RENEWAL_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </Select>
+
+              <Textarea
+                value={currentRenewalDraft.plan}
+                onChange={(event) =>
+                  setRenewalDraft({
+                    ...currentRenewalDraft,
+                    plan: event.target.value,
+                  })
+                }
+                placeholder="记录是否计划续费、打算续什么课、切入点等"
+                rows={3}
+                maxLength={1000}
+                className="resize-none bg-paper"
+                aria-label="续费计划"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-ink-soft tabular-nums">
+                  {currentRenewalDraft.plan.length > 0
+                    ? `${currentRenewalDraft.plan.length}/1000`
+                    : null}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={cancelEditingRenewal}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={savingRenewal}
+                    disabled={!renewalDirty}
+                    onClick={() => void handleSaveRenewal()}
+                  >
+                    保存
+                  </Button>
+                </div>
               </div>
             </div>
+          ) : student.renewalPlan ? (
+            <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
+              {student.renewalPlan}
+            </p>
+          ) : (
+            <p className="mt-2 rounded-lg bg-cream-deep/40 px-3 py-2 text-xs text-ink-soft">
+              暂未填写续费计划
+            </p>
+          )}
+        </section>
 
+        {loading ? (
+          <DetailListSkeleton />
+        ) : loadError ? null : (
+          <>
             <section className="mt-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">

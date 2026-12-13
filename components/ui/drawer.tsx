@@ -13,6 +13,7 @@ export function DrawerContent({
   title,
   description,
   leading,
+  actions,
   children,
   className,
 }: {
@@ -20,6 +21,8 @@ export function DrawerContent({
   description?: string;
   /** 标题左侧的头像或图标位 */
   leading?: React.ReactNode;
+  /** 右上角关闭按钮左侧的额外操作 */
+  actions?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -46,10 +49,13 @@ export function DrawerContent({
               ) : null}
             </div>
           </div>
-          <DialogPrimitive.Close className="rounded-lg p-1.5 text-ink-soft transition-colors hover:bg-cream-deep hover:text-ink">
-            <X className="h-4 w-4" />
-            <span className="sr-only">关闭</span>
-          </DialogPrimitive.Close>
+          <div className="flex shrink-0 items-center gap-1">
+            {actions}
+            <DialogPrimitive.Close className="rounded-lg p-1.5 text-ink-soft transition-colors hover:bg-cream-deep hover:text-ink">
+              <X className="h-4 w-4" />
+              <span className="sr-only">关闭</span>
+            </DialogPrimitive.Close>
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
