@@ -73,6 +73,51 @@ describe("buildBackupMarkdown", () => {
     expect(output).toContain("### 2026年11月23日（简洁）");
     expect(output).toContain("林小满：完成作业。");
     expect(output).toContain("学生名单：林小满（在读）");
+    expect(output).not.toContain("### 学生备注与续费计划");
+  });
+
+  it("有备注或续费计划时补充私人记录并压成一行", () => {
+    const privateStudent: Student = {
+      ...student,
+      note: "第一行\n第二行",
+      renewalStatus: "有意向",
+      renewalPlan: "寒假续数学\n本周确认时段",
+    };
+
+    const output = buildBackupMarkdown({
+      exportedAt: "2026-11-24T10:00:00.000Z",
+      students: [privateStudent],
+      memories: [],
+      reviews: [],
+    });
+
+    // 原有简洁格式保留
+    expect(output).toContain("学生名单：林小满（在读）");
+    expect(output).toContain("### 学生备注与续费计划");
+    expect(output).toContain("- 林小满（在读）");
+    expect(output).toContain("  - 续费意向：有意向");
+    expect(output).toContain("  - 续费计划：寒假续数学 本周确认时段");
+    expect(output).toContain("  - 备注：第一行 第二行");
+    expect(output).not.toContain("null");
+  });
+
+  it("只填续费意向时不输出空的计划或备注字段", () => {
+    const output = buildBackupMarkdown({
+      exportedAt: "2026-11-24T10:00:00.000Z",
+      students: [
+        {
+          ...student,
+          renewalStatus: "观望",
+        },
+      ],
+      memories: [],
+      reviews: [],
+    });
+
+    expect(output).toContain("  - 续费意向：观望");
+    expect(output).not.toContain("续费计划：");
+    expect(output).not.toContain("备注：");
+    expect(output).not.toContain("null");
   });
 
   it("跳过没有正文的复盘", () => {

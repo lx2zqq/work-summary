@@ -147,6 +147,7 @@ export function StudentManager({
   const deleteLockRef = useRef(false);
   const saveAbortRef = useRef<AbortController | null>(null);
   const deleteAbortRef = useRef<AbortController | null>(null);
+  const renewalAbortRef = useRef<AbortController | null>(null);
   // 详情抽屉按需加载后的内存缓存；编辑、删除或服务端统计刷新后失效
   const detailCacheRef = useRef<Map<string, StudentDetailData>>(new Map());
 
@@ -157,6 +158,7 @@ export function StudentManager({
       mountedRef.current = false;
       saveAbortRef.current?.abort();
       deleteAbortRef.current?.abort();
+      renewalAbortRef.current?.abort();
     };
   }, []);
 
@@ -170,6 +172,13 @@ export function StudentManager({
   if (initialSnapshot !== initialStudents) {
     setInitialSnapshot(initialStudents);
     setStudents(initialStudents);
+    // 抽屉打开时同步为服务端最新对象，学生被删除则自动关闭
+    setDetailStudent((current) =>
+      current
+        ? (initialStudents.find((student) => student.id === current.id) ??
+          null)
+        : null,
+    );
   }
 
   const filtered = useMemo(() => {
@@ -335,6 +344,10 @@ export function StudentManager({
     const target = detailStudent;
     if (!target) throw new Error("没有找到这个学生");
 
+    renewalAbortRef.current?.abort();
+    const controller = new AbortController();
+    renewalAbortRef.current = controller;
+
     // 续费字段和其他资料一起提交，避免 PATCH 只带部分字段时清空其他内容
     const payload = {
       name: target.name,
@@ -346,39 +359,52 @@ export function StudentManager({
       renewalPlan: input.renewalPlan,
     };
 
-    let student: Student;
+    try {
+      let student: Student;
 
-    if (store) {
-      student = await store.save(target.id, payload);
-    } else {
-      const response = await fetch(`/api/students/${target.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        student?: Student;
-      };
+      if (store) {
+        student = await store.save(target.id, payload);
+      } else {
+        const response = await fetch(`/api/students/${target.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          student?: Student;
+        };
 
-      if (!response.ok || !data.student) {
-        throw new Error(data.error || "保存失败");
+        if (!response.ok || !data.student) {
+          throw new Error(data.error || "保存失败");
+        }
+
+        invalidateRouterCache();
+        student = data.student;
       }
 
-      invalidateRouterCache();
-      student = data.student;
+      if (
+        !mountedRef.current ||
+        renewalAbortRef.current !== controller ||
+        controller.signal.aborted
+      ) {
+        return student;
+      }
+
+      setStudents((previous) =>
+        previous.map((item) => (item.id === student.id ? student : item)),
+      );
+      setDetailStudent((current) =>
+        current?.id === student.id ? student : current,
+      );
+
+      return student;
+    } finally {
+      if (renewalAbortRef.current === controller) {
+        renewalAbortRef.current = null;
+      }
     }
-
-    if (!mountedRef.current) return student;
-
-    setStudents((previous) =>
-      previous.map((item) => (item.id === student.id ? student : item)),
-    );
-    setDetailStudent((current) =>
-      current?.id === student.id ? student : current,
-    );
-
-    return student;
   }
 
   async function handleDelete() {
@@ -449,7 +475,7 @@ export function StudentManager({
           <SearchInput
             value={query}
             onValueChange={setQuery}
-            placeholder="搜索姓名、年级、备注…"
+            placeholder="搜索姓名、年级、备注、续费…"
             className="min-w-0 flex-1 sm:w-48 sm:flex-none"
           />
 
@@ -477,7 +503,7 @@ export function StudentManager({
             className="h-9 w-28 text-xs"
             aria-label="按续费意向筛选"
           >
-            <option value="all">全部</option>
+            <option value="all">全部续费</option>
             {RENEWAL_STATUSES.map((status) => (
               <option key={status} value={status}>
                 {status}
@@ -609,6 +635,12 @@ export function StudentManager({
                     {student.note ? (
                       <p className="mt-2 line-clamp-1 text-[11px] leading-relaxed text-ink-soft">
                         {student.note}
+                      </p>
+                    ) : null}
+
+                    {student.renewalPlan ? (
+                      <p className="mt-2 line-clamp-1 text-[11px] leading-relaxed text-ink-soft">
+                        续费：{student.renewalPlan}
                       </p>
                     ) : null}
                   </div>

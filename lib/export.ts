@@ -112,5 +112,39 @@ export function buildBackupMarkdown(input: {
 
   lines.push("---", "", `学生名单：${studentLine}`, "");
 
+  // 备注与续费计划属于用户私人记录，只在个人备份里补充，不进入任何 AI 路径
+  const privateStudents = input.students
+    .map((student) => ({
+      student,
+      plan: student.renewalPlan ? normalizeInline(student.renewalPlan) : "",
+      note: student.note ? normalizeInline(student.note) : "",
+    }))
+    .filter(
+      ({ student, plan, note }) =>
+        Boolean(student.renewalStatus || plan || note),
+    );
+
+  if (privateStudents.length > 0) {
+    lines.push("### 学生备注与续费计划", "");
+
+    for (const { student, plan, note } of privateStudents) {
+      lines.push(
+        `- ${student.name}（${studentStatusLabel(student.status)}）`,
+      );
+
+      if (student.renewalStatus) {
+        lines.push(`  - 续费意向：${student.renewalStatus}`);
+      }
+      if (plan) {
+        lines.push(`  - 续费计划：${plan}`);
+      }
+      if (note) {
+        lines.push(`  - 备注：${note}`);
+      }
+    }
+
+    lines.push("");
+  }
+
   return lines.join("\n");
 }

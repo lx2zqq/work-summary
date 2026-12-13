@@ -198,6 +198,10 @@ export function StudentDetail({
       });
       toast.success("续费计划已保存");
     } catch (error) {
+      // 组件卸载或请求被取消时不提示错误
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
       toast.error(error instanceof Error ? error.message : "保存失败");
     } finally {
       setSavingRenewal(false);
@@ -257,7 +261,7 @@ export function StudentDetail({
           </p>
         ) : null}
 
-        <section className="mt-5">
+        <section className="mb-5">
           <h3 className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
             <RefreshCw className="h-3.5 w-3.5" />
             续费计划
@@ -301,7 +305,12 @@ export function StudentDetail({
               aria-label="续费计划"
             />
 
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-ink-soft tabular-nums">
+                {currentRenewalDraft.plan.length > 0
+                  ? `${currentRenewalDraft.plan.length}/1000`
+                  : null}
+              </span>
               <Button
                 variant="secondary"
                 size="sm"
