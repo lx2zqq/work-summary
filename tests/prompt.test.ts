@@ -264,6 +264,8 @@ describe("buildPromptMessages", () => {
           subjects: "数学",
           status: "在读",
           note: null,
+          renewalStatus: null,
+          renewalPlan: null,
         },
       ],
       memories: [memory],
@@ -308,6 +310,8 @@ describe("buildPromptMessages", () => {
           subjects: "数学",
           status: "在读",
           note: null,
+          renewalStatus: null,
+          renewalPlan: null,
         },
       ],
       recentReviews: [{ date: "2026-11-12", text: "昨天的复盘正文" }],
@@ -317,6 +321,37 @@ describe("buildPromptMessages", () => {
     expect(system?.content).toContain("【最近复盘】");
     expect(system?.content).toContain("昨天的复盘正文");
     expect(system?.content).not.toContain("【可用工具】");
+  });
+
+  it("预注入学生名单只保留身份信息，不包含备注与续费计划", () => {
+    const note = "家长私下提到家庭变故，请勿外传";
+    const renewalPlan = "计划寒假续费数学一对一，切入点放在错题提升";
+
+    const [system, user] = buildPromptMessages({
+      ...BASE,
+      mode: "final",
+      round: MAX_FOLLOW_UP_ROUNDS,
+      toolsEnabled: false,
+      students: [
+        {
+          id: "student-1",
+          name: "林小满",
+          grade: "高一",
+          subjects: "数学",
+          status: "在读",
+          note,
+          renewalStatus: "观望",
+          renewalPlan,
+        },
+      ],
+    });
+
+    const prompt = `${system?.content ?? ""}\n${user?.content ?? ""}`;
+
+    expect(prompt).toContain("林小满（高一；数学；在读）");
+    expect(prompt).not.toContain(note);
+    expect(prompt).not.toContain(renewalPlan);
+    expect(prompt).not.toContain("观望");
   });
 
   it("改详略模式即使开着工具也不包含工具说明", () => {

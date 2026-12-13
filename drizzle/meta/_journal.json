@@ -50,6 +50,13 @@
       "when": 1797061513545,
       "tag": "0006_disabled_builtin_phrases",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797164523923,
+      "tag": "0007_student_renewal",
+      "breakpoints": true
     }
   ]
 }

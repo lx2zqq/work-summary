@@ -19,13 +19,15 @@ import { avatarTone } from "@/lib/avatar-tone";
 import { formatDateShort } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
 import { invalidateRouterCache } from "@/lib/router-cache";
-import type {
-  Memory,
-  ReviewSnippet,
-  Student,
-  StudentCardStats,
-  StudentDetailData,
-  StudentStatus,
+import {
+  RENEWAL_STATUSES,
+  type Memory,
+  type RenewalStatus,
+  type ReviewSnippet,
+  type Student,
+  type StudentCardStats,
+  type StudentDetailData,
+  type StudentStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { StudentDetail } from "./student-detail";
@@ -47,12 +49,26 @@ const STATUS_TONE: Record<
   已结课: "stone",
 };
 
+const RENEWAL_TONE: Record<
+  RenewalStatus,
+  "orange" | "amber" | "stone" | "green"
+> = {
+  有意向: "orange",
+  观望: "amber",
+  暂不续费: "stone",
+  已续费: "green",
+};
+
+type RenewalFilter = "all" | RenewalStatus | "unassessed";
+
 type FormState = {
   name: string;
   grade: string;
   subjects: string;
   status: StudentStatus;
   note: string;
+  renewalStatus: RenewalStatus | "";
+  renewalPlan: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -61,6 +77,8 @@ const EMPTY_FORM: FormState = {
   subjects: "",
   status: "在读",
   note: "",
+  renewalStatus: "",
+  renewalPlan: "",
 };
 
 /** 新建学生还没有服务端统计，先按空数据处理 */
@@ -72,6 +90,7 @@ const EMPTY_STATS: StudentCardStats = {
 type StudentPageState = {
   query?: string;
   statusFilter?: "all" | StudentStatus;
+  renewalFilter?: RenewalFilter;
 };
 
 /** 演示模式用内存实现；生产不传，走接口 */
@@ -108,6 +127,9 @@ export function StudentManager({
   const [statusFilter, setStatusFilter] = useState<"all" | StudentStatus>(
     savedState?.statusFilter ?? "all",
   );
+  const [renewalFilter, setRenewalFilter] = useState<RenewalFilter>(
+    savedState?.renewalFilter ?? "all",
+  );
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -117,7 +139,7 @@ export function StudentManager({
   const [detailStudent, setDetailStudent] = useState<Student | null>(null);
 
   // 只保留筛选条件和滚动位置，弹窗打开状态不恢复
-  usePersistedPageState(pageKey, { query, statusFilter });
+  usePersistedPageState(pageKey, { query, statusFilter, renewalFilter });
   usePageScrollState(pageKey);
 
   const mountedRef = useRef(true);
@@ -157,6 +179,16 @@ export function StudentManager({
       if (statusFilter !== "all" && student.status !== statusFilter) {
         return false;
       }
+      if (renewalFilter === "unassessed" && student.renewalStatus) {
+        return false;
+      }
+      if (
+        renewalFilter !== "all" &&
+        renewalFilter !== "unassessed" &&
+        student.renewalStatus !== renewalFilter
+      ) {
+        return false;
+      }
       if (!keyword) return true;
 
       return [
@@ -164,11 +196,16 @@ export function StudentManager({
         student.grade ?? "",
         student.subjects ?? "",
         student.note ?? "",
+        student.renewalPlan ?? "",
       ].some((value) => value.toLowerCase().includes(keyword));
     });
-  }, [students, query, statusFilter]);
+  }, [students, query, statusFilter, renewalFilter]);
 
-  const filtering = Boolean(query.trim() || statusFilter !== "all");
+  const filtering = Boolean(
+    query.trim() ||
+      statusFilter !== "all" ||
+      renewalFilter !== "all",
+  );
 
   function memoriesFor(student: Student): Memory[] {
     return memories.filter(
@@ -199,6 +236,8 @@ export function StudentManager({
       subjects: student.subjects ?? "",
       status: student.status,
       note: student.note ?? "",
+      renewalStatus: student.renewalStatus ?? "",
+      renewalPlan: student.renewalPlan ?? "",
     });
     setOpen(true);
   }
@@ -228,6 +267,8 @@ export function StudentManager({
       subjects: form.subjects.trim() || null,
       status: form.status,
       note: form.note.trim() || null,
+      renewalStatus: form.renewalStatus || null,
+      renewalPlan: form.renewalPlan.trim() || null,
     };
 
     try {
@@ -272,6 +313,7 @@ export function StudentManager({
       if (!editing) {
         setQuery("");
         setStatusFilter("all");
+        setRenewalFilter("all");
       }
       toast.success(editing ? "已更新学生信息" : "已添加学生");
     } catch (error) {
@@ -284,6 +326,59 @@ export function StudentManager({
         if (mountedRef.current) setSaving(false);
       }
     }
+  }
+
+  async function handleSaveRenewal(input: {
+    renewalStatus: RenewalStatus | null;
+    renewalPlan: string | null;
+  }): Promise<Student> {
+    const target = detailStudent;
+    if (!target) throw new Error("没有找到这个学生");
+
+    // 续费字段和其他资料一起提交，避免 PATCH 只带部分字段时清空其他内容
+    const payload = {
+      name: target.name,
+      grade: target.grade,
+      subjects: target.subjects,
+      status: target.status,
+      note: target.note,
+      renewalStatus: input.renewalStatus,
+      renewalPlan: input.renewalPlan,
+    };
+
+    let student: Student;
+
+    if (store) {
+      student = await store.save(target.id, payload);
+    } else {
+      const response = await fetch(`/api/students/${target.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        student?: Student;
+      };
+
+      if (!response.ok || !data.student) {
+        throw new Error(data.error || "保存失败");
+      }
+
+      invalidateRouterCache();
+      student = data.student;
+    }
+
+    if (!mountedRef.current) return student;
+
+    setStudents((previous) =>
+      previous.map((item) => (item.id === student.id ? student : item)),
+    );
+    setDetailStudent((current) =>
+      current?.id === student.id ? student : current,
+    );
+
+    return student;
   }
 
   async function handleDelete() {
@@ -354,7 +449,7 @@ export function StudentManager({
           <SearchInput
             value={query}
             onValueChange={setQuery}
-            placeholder="搜索姓名、年级、科目…"
+            placeholder="搜索姓名、年级、备注…"
             className="min-w-0 flex-1 sm:w-48 sm:flex-none"
           />
 
@@ -374,6 +469,23 @@ export function StudentManager({
             ))}
           </Select>
 
+          <Select
+            value={renewalFilter}
+            onChange={(event) =>
+              setRenewalFilter(event.target.value as RenewalFilter)
+            }
+            className="h-9 w-28 text-xs"
+            aria-label="按续费意向筛选"
+          >
+            <option value="all">全部</option>
+            {RENEWAL_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+            <option value="unassessed">未评估</option>
+          </Select>
+
           <Button size="sm" onClick={() => openCreate()}>
             <Plus className="h-4 w-4" />
             添加学生
@@ -389,6 +501,7 @@ export function StudentManager({
             onClick={() => {
               setQuery("");
               setStatusFilter("all");
+              setRenewalFilter("all");
             }}
             className="ml-2 text-brand-deep underline underline-offset-2"
           >
@@ -460,6 +573,11 @@ export function StudentManager({
                       >
                         {student.status}
                       </Badge>
+                      {student.renewalStatus ? (
+                        <Badge tone={RENEWAL_TONE[student.renewalStatus]}>
+                          {student.renewalStatus}
+                        </Badge>
+                      ) : null}
                     </div>
 
                     {student.grade || student.subjects ? (
@@ -589,7 +707,7 @@ export function StudentManager({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="student-note">备注</Label>
+              <Label htmlFor="student-note">备注（仅自己可见）</Label>
               <Textarea
                 id="student-note"
                 value={form.note}
@@ -600,6 +718,44 @@ export function StudentManager({
                 rows={3}
                 maxLength={300}
               />
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="student-renewal-status">续费意向</Label>
+                <Select
+                  id="student-renewal-status"
+                  value={form.renewalStatus}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      renewalStatus: event.target.value as
+                        | RenewalStatus
+                        | "",
+                    })
+                  }
+                >
+                  <option value="">未评估</option>
+                  {RENEWAL_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="student-renewal-plan">续费计划</Label>
+                <Textarea
+                  id="student-renewal-plan"
+                  value={form.renewalPlan}
+                  onChange={(event) =>
+                    setForm({ ...form, renewalPlan: event.target.value })
+                  }
+                  placeholder="记录是否计划续费、打算续什么课、切入点等"
+                  rows={3}
+                  maxLength={1000}
+                />
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -641,6 +797,7 @@ export function StudentManager({
         reviews={detailStudent ? reviewsFor(detailStudent) : []}
         demoMode={demoMode}
         detailCache={detailCacheRef}
+        onSaveRenewal={handleSaveRenewal}
       />
     </div>
   );

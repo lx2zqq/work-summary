@@ -121,6 +121,8 @@ function mapStudent(row: typeof students.$inferSelect): Student {
     subjects: row.subjects,
     status: row.status,
     note: row.note,
+    renewalStatus: row.renewalStatus ?? null,
+    renewalPlan: row.renewalPlan ?? null,
   };
 }
 
@@ -237,6 +239,8 @@ export async function createStudent(input: StudentInput): Promise<Student> {
       subjects: input.subjects,
       status: input.status as StudentStatus,
       note: input.note,
+      renewalStatus: input.renewalStatus,
+      renewalPlan: input.renewalPlan,
     })
     .returning();
 
@@ -264,6 +268,8 @@ export async function updateStudent(
         subjects: input.subjects,
         status: input.status as StudentStatus,
         note: input.note,
+        renewalStatus: input.renewalStatus,
+        renewalPlan: input.renewalPlan,
         updatedAt: new Date(),
       })
       .where(eq(students.id, id))

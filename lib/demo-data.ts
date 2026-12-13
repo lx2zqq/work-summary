@@ -31,6 +31,9 @@ export const DEMO_STUDENTS: Student[] = [
     subjects: "数学",
     status: "在读",
     note: null,
+    renewalStatus: "有意向",
+    renewalPlan:
+      "寒假班想继续上数学，妈妈担心和校内晚自习冲突；本周确认周四晚时段后再和她谈续费。",
   },
   {
     id: "demo-student-2",
@@ -39,6 +42,9 @@ export const DEMO_STUDENTS: Student[] = [
     subjects: "数学；物理",
     status: "在读",
     note: null,
+    renewalStatus: "观望",
+    renewalPlan:
+      "数学基础还不稳，先看这周六补课后的状态，月底再和家长沟通是否续报物理。",
   },
 ];
 

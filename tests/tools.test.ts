@@ -16,6 +16,8 @@ function student(name: string): Student {
     subjects: "数学",
     status: "在读",
     note: null,
+    renewalStatus: null,
+    renewalPlan: null,
   };
 }
 
@@ -79,8 +81,38 @@ describe("executeTool", () => {
       grade: "高一",
       subjects: "数学",
       status: "在读",
-      note: null,
     });
+  });
+
+  it("search_students 不泄露备注与续费计划", async () => {
+    const note = "家长私下提到家庭变故，请勿外传";
+    const renewalPlan = "计划寒假续费数学一对一，切入点放在错题提升";
+    const result = await executeTool(
+      "search_students",
+      JSON.stringify({ query: "林" }),
+      makeDeps({
+        searchStudents: async () => [
+          {
+            ...student("林小满"),
+            note,
+            renewalStatus: "观望",
+            renewalPlan,
+          },
+        ],
+      }),
+    );
+
+    expect(result.content).not.toContain(note);
+    expect(result.content).not.toContain(renewalPlan);
+    expect(result.content).not.toContain("观望");
+
+    const payload = JSON.parse(result.content);
+    expect(Object.keys(payload.students[0]).sort()).toEqual([
+      "grade",
+      "name",
+      "status",
+      "subjects",
+    ]);
   });
 
   it("search_memories 把命中的记忆回传给调用方", async () => {

@@ -473,4 +473,58 @@ describe("studentInputSchema", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("续费意向接受合法枚举，空串和缺省统一转 null", () => {
+    expect(
+      studentInputSchema.parse({
+        name: "林小满",
+        renewalStatus: "有意向",
+      }).renewalStatus,
+    ).toBe("有意向");
+
+    expect(
+      studentInputSchema.parse({
+        name: "林小满",
+        renewalStatus: "",
+      }).renewalStatus,
+    ).toBeNull();
+
+    expect(
+      studentInputSchema.parse({
+        name: "林小满",
+      }).renewalStatus,
+    ).toBeNull();
+  });
+
+  it("续费意向拒绝非法枚举", () => {
+    expect(
+      studentInputSchema.safeParse({
+        name: "林小满",
+        renewalStatus: "已流失",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("续费计划 trim 后保存，空串转 null，超长报错", () => {
+    expect(
+      studentInputSchema.parse({
+        name: "林小满",
+        renewalPlan: " 计划寒假续数学 ",
+      }).renewalPlan,
+    ).toBe("计划寒假续数学");
+
+    expect(
+      studentInputSchema.parse({
+        name: "林小满",
+        renewalPlan: "   ",
+      }).renewalPlan,
+    ).toBeNull();
+
+    expect(
+      studentInputSchema.safeParse({
+        name: "林小满",
+        renewalPlan: "字".repeat(1001),
+      }).success,
+    ).toBe(false);
+  });
 });

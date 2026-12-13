@@ -21,6 +21,16 @@ export const AI_SKIP_ANSWER = "跳过，由 AI 提炼";
 
 export type StudentStatus = "在读" | "停课" | "潜在" | "已结课";
 
+/** 续费意向，null 表示尚未评估 */
+export const RENEWAL_STATUSES = [
+  "有意向",
+  "观望",
+  "暂不续费",
+  "已续费",
+] as const;
+
+export type RenewalStatus = (typeof RENEWAL_STATUSES)[number];
+
 export type FollowUpQuestion = {
   id: string;
   text: string;
@@ -55,6 +65,8 @@ export type Student = {
   subjects: string | null;
   status: StudentStatus;
   note: string | null;
+  renewalStatus: RenewalStatus | null;
+  renewalPlan: string | null;
 };
 
 export type MemoryScope = "student" | "general";

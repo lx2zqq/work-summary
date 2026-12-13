@@ -1,22 +1,27 @@
 "use client";
 
-import { ArrowUpRight, Brain, FileText } from "lucide-react";
+import { ArrowUpRight, Brain, FileText, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
+import { Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { avatarTone } from "@/lib/avatar-tone";
 import { formatDateCN } from "@/lib/date";
 import { formatMemoryImportance } from "@/lib/memory";
 import { reviewSummary } from "@/lib/review-text";
-import type {
-  Memory,
-  ReviewSnippet,
-  Student,
-  StudentDetailData,
-  StudentStatus,
+import {
+  RENEWAL_STATUSES,
+  type Memory,
+  type RenewalStatus,
+  type ReviewSnippet,
+  type Student,
+  type StudentDetailData,
+  type StudentStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +37,18 @@ const STATUS_TONE: Record<
 
 /** 父组件持有的详情缓存，避免重复打开同一学生时重复请求 */
 type DetailCache = { current: Map<string, StudentDetailData> };
+
+type RenewalDraftState = {
+  studentId: string | null;
+  status: RenewalStatus | "";
+  plan: string;
+};
+
+const EMPTY_RENEWAL_DRAFT: RenewalDraftState = {
+  studentId: null,
+  status: "",
+  plan: "",
+};
 
 function DetailSkeleton() {
   return (
@@ -65,6 +82,7 @@ export function StudentDetail({
   reviews,
   demoMode = false,
   detailCache,
+  onSaveRenewal,
 }: {
   student: Student | null;
   open: boolean;
@@ -73,6 +91,10 @@ export function StudentDetail({
   reviews: ReviewSnippet[];
   demoMode?: boolean;
   detailCache?: DetailCache;
+  onSaveRenewal: (input: {
+    renewalStatus: RenewalStatus | null;
+    renewalPlan: string | null;
+  }) => Promise<Student>;
 }) {
   // 只记录异步请求结果；缓存命中时直接读父组件的 detailCache，不重复拉取
   const [result, setResult] = useState<{
@@ -82,6 +104,9 @@ export function StudentDetail({
     error: string | null;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [renewalDraft, setRenewalDraft] =
+    useState<RenewalDraftState>(EMPTY_RENEWAL_DRAFT);
+  const [savingRenewal, setSavingRenewal] = useState(false);
 
   const studentId = student?.id ?? null;
 
@@ -131,12 +156,53 @@ export function StudentDetail({
   }, [demoMode, open, studentId, reloadKey, detailCache]);
 
   function handleOpenChange(next: boolean) {
-    // 关闭时清掉本次请求结果，下次打开重新按缓存或接口加载
-    if (!next) setResult(null);
+    // 关闭时清掉本次请求结果和未保存的续费草稿，下次打开重新读取
+    if (!next) {
+      setResult(null);
+      setRenewalDraft(EMPTY_RENEWAL_DRAFT);
+    }
     onOpenChange(next);
   }
 
   if (!student) return null;
+
+  // 切换学生或外部数据刷新时，用学生自身的值兜底，不额外写 effect
+  const currentRenewalDraft: RenewalDraftState =
+    renewalDraft.studentId === student.id
+      ? renewalDraft
+      : {
+          studentId: student.id,
+          status: student.renewalStatus ?? "",
+          plan: student.renewalPlan ?? "",
+        };
+  const renewalDirty =
+    currentRenewalDraft.status !== (student.renewalStatus ?? "") ||
+    currentRenewalDraft.plan.trim() !== (student.renewalPlan ?? "");
+
+  async function handleSaveRenewal() {
+    if (savingRenewal) return;
+
+    const plan = currentRenewalDraft.plan.trim();
+    setSavingRenewal(true);
+
+    try {
+      const updated = await onSaveRenewal({
+        renewalStatus: currentRenewalDraft.status || null,
+        renewalPlan: plan || null,
+      });
+
+      setRenewalDraft({
+        studentId: updated.id,
+        status: updated.renewalStatus ?? "",
+        plan: updated.renewalPlan ?? "",
+      });
+      toast.success("续费计划已保存");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "保存失败");
+    } finally {
+      setSavingRenewal(false);
+    }
+  }
 
   const cached =
     !demoMode && studentId
@@ -190,6 +256,64 @@ export function StudentDetail({
             {student.note}
           </p>
         ) : null}
+
+        <section className="mt-5">
+          <h3 className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
+            <RefreshCw className="h-3.5 w-3.5" />
+            续费计划
+            <span className="rounded-full bg-cream-deep px-1.5 py-0.5 text-[10px] font-normal">
+              仅自己可见
+            </span>
+          </h3>
+
+          <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
+            <Select
+              value={currentRenewalDraft.status}
+              onChange={(event) =>
+                setRenewalDraft({
+                  ...currentRenewalDraft,
+                  status: event.target.value as RenewalStatus | "",
+                })
+              }
+              className="h-9 text-xs"
+              aria-label="续费意向"
+            >
+              <option value="">未评估</option>
+              {RENEWAL_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </Select>
+
+            <Textarea
+              value={currentRenewalDraft.plan}
+              onChange={(event) =>
+                setRenewalDraft({
+                  ...currentRenewalDraft,
+                  plan: event.target.value,
+                })
+              }
+              placeholder="记录是否计划续费、打算续什么课、切入点等"
+              rows={3}
+              maxLength={1000}
+              className="bg-paper"
+              aria-label="续费计划"
+            />
+
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={savingRenewal}
+                disabled={!renewalDirty}
+                onClick={() => void handleSaveRenewal()}
+              >
+                保存
+              </Button>
+            </div>
+          </div>
+        </section>
 
         {loading ? (
           <DetailSkeleton />

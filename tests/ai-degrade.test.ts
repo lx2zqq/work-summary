@@ -21,6 +21,8 @@ const CONTEXT: PromptContext = {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     },
   ],
   recentReviews: [{ date: "2026-11-17", text: "昨天的复盘正文" }],
@@ -64,6 +66,8 @@ const FALLBACK_CONTEXT = {
       subjects: "英语",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     },
   ],
   memories: [

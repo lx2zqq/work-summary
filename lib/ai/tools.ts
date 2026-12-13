@@ -143,12 +143,12 @@ function truncate(value: string, max: number): string {
 }
 
 function formatStudents(students: Student[]) {
+  // 备注与续费计划是用户私人记录，绝不回传给模型
   return students.slice(0, MAX_STUDENT_RESULTS).map((student) => ({
     name: student.name,
     grade: student.grade,
     subjects: student.subjects,
     status: student.status,
-    note: student.note,
   }));
 }
 

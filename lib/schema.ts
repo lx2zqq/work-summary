@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { addDaysISO, isValidISODate } from "./date";
-import { MAX_FOLLOW_UP_ROUNDS, MEMORY_CATEGORIES } from "./types";
+import {
+  MAX_FOLLOW_UP_ROUNDS,
+  MEMORY_CATEGORIES,
+  RENEWAL_STATUSES,
+} from "./types";
 
 // 手动重新生成会重置追问轮次但保留历史问答，所以不能按单次 3×3 来限制
 const MAX_QA_HISTORY = 200;
@@ -126,6 +130,19 @@ export const studentInputSchema = z.object({
     .string()
     .trim()
     .max(300)
+    .nullish()
+    .transform((value) => (value ? value : null)),
+  // 表单未选择续费意向时会提交空串，统一转成 null
+  renewalStatus: z
+    .preprocess(
+      (value) => (value === "" ? null : value),
+      z.enum(RENEWAL_STATUSES).nullish(),
+    )
+    .transform((value) => value ?? null),
+  renewalPlan: z
+    .string()
+    .trim()
+    .max(1000, "续费计划太长了")
     .nullish()
     .transform((value) => (value ? value : null)),
 });

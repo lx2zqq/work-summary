@@ -32,6 +32,8 @@ const STUDENTS: Student[] = [
     subjects: "数学",
     status: "在读",
     note: null,
+    renewalStatus: null,
+    renewalPlan: null,
   },
   {
     id: "22222222-2222-2222-2222-222222222222",
@@ -40,6 +42,8 @@ const STUDENTS: Student[] = [
     subjects: null,
     status: "在读",
     note: null,
+    renewalStatus: null,
+    renewalPlan: null,
   },
 ];
 

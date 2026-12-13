@@ -225,9 +225,7 @@ function formatStudents(students: Student[]): string {
       const parts = [student.grade, student.subjects, student.status].filter(
         Boolean,
       );
-      return `- ${student.name}${parts.length ? `（${parts.join("；")}）` : ""}${
-        student.note ? `：${student.note}` : ""
-      }`;
+      return `- ${student.name}${parts.length ? `（${parts.join("；")}）` : ""}`;
     })
     .join("\n");
 }

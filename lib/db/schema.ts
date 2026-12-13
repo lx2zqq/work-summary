@@ -17,6 +17,7 @@ import type {
   MemoryStatus,
   QAPair,
   ReviewDraft,
+  RenewalStatus,
   ReviewStyle,
   StudentStatus,
   WeeklyReportContent,
@@ -30,6 +31,9 @@ export const students = pgTable("students", {
   subjects: text("subjects"),
   status: text("status").$type<StudentStatus>().notNull().default("在读"),
   note: text("note"),
+  /** 私人记录：只给用户自己看，禁止进入 AI prompt 或工具结果 */
+  renewalStatus: text("renewal_status").$type<RenewalStatus>(),
+  renewalPlan: text("renewal_plan"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

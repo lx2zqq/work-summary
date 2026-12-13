@@ -9,6 +9,8 @@ const student: Student = {
   subjects: "数学",
   status: "在读",
   note: null,
+  renewalStatus: null,
+  renewalPlan: null,
 };
 
 const memory: Memory = {

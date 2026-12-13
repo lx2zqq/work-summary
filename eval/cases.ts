@@ -62,6 +62,8 @@ export function buildEvalContext(item: EvalCase): PromptContext {
       subjects: null,
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     }),
   );
 
@@ -107,6 +109,8 @@ export function buildEvalToolDeps(item: EvalCase): ToolDeps {
       subjects: null,
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     }),
   );
 

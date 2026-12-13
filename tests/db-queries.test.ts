@@ -10,12 +10,14 @@ import {
   createMemory,
   createStudent,
   findMemories,
+  findStudents,
   getStudentCardStats,
   getStudentDetail,
   keepMemory,
   listMemories,
   listPendingArchiveMemories,
   listReviews,
+  listStudents,
   listUpcomingFollowUpMemories,
   mutateCustomPhrases,
   resetMemoryLifecycleThrottle,
@@ -57,6 +59,82 @@ beforeEach(async () => {
   await db.delete(schema.reviews);
 });
 
+describe("学生续费计划", () => {
+  it("创建时写入续费意向和计划，列表与工具查询都能读到", async () => {
+    const created = await createStudent({
+      name: "林小满",
+      grade: "高一",
+      subjects: "数学",
+      status: "在读",
+      note: "家长私下提到关注排课",
+      renewalStatus: "有意向",
+      renewalPlan: "寒假继续数学，本周确认周四晚时段后谈续费。",
+    });
+
+    expect(created.renewalStatus).toBe("有意向");
+    expect(created.renewalPlan).toBe(
+      "寒假继续数学，本周确认周四晚时段后谈续费。",
+    );
+
+    const [listed] = await listStudents();
+    expect(listed).toMatchObject({
+      id: created.id,
+      renewalStatus: "有意向",
+      renewalPlan: "寒假继续数学，本周确认周四晚时段后谈续费。",
+      note: "家长私下提到关注排课",
+    });
+
+    const [found] = await findStudents({ query: "林小满" });
+    expect(found).toMatchObject({
+      id: created.id,
+      renewalStatus: "有意向",
+      renewalPlan: "寒假继续数学，本周确认周四晚时段后谈续费。",
+    });
+  });
+
+  it("更新时修改续费计划，显式传 null 可以清空", async () => {
+    const created = await createStudent({
+      name: "陈一鸣",
+      grade: "初三",
+      subjects: "数学",
+      status: "在读",
+      note: null,
+      renewalStatus: "观望",
+      renewalPlan: "月底再和家长沟通是否续报物理。",
+    });
+
+    const updated = await updateStudent(created.id, {
+      name: created.name,
+      grade: created.grade,
+      subjects: created.subjects,
+      status: created.status,
+      note: created.note,
+      renewalStatus: "已续费",
+      renewalPlan: "已续数学寒假班，物理继续观望。",
+    });
+
+    expect(updated?.renewalStatus).toBe("已续费");
+    expect(updated?.renewalPlan).toBe("已续数学寒假班，物理继续观望。");
+
+    const cleared = await updateStudent(created.id, {
+      name: created.name,
+      grade: created.grade,
+      subjects: created.subjects,
+      status: created.status,
+      note: created.note,
+      renewalStatus: null,
+      renewalPlan: null,
+    });
+
+    expect(cleared?.renewalStatus).toBeNull();
+    expect(cleared?.renewalPlan).toBeNull();
+
+    const [listed] = await listStudents();
+    expect(listed.renewalStatus).toBeNull();
+    expect(listed.renewalPlan).toBeNull();
+  });
+});
+
 describe("updateStudent", () => {
   it("学生改名后同步关联记忆的 studentName", async () => {
     const target = await createStudent({
@@ -65,6 +143,8 @@ describe("updateStudent", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
     const other = await createStudent({
       name: "陈一鸣",
@@ -72,6 +152,8 @@ describe("updateStudent", () => {
       subjects: "英语",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
 
     const linked = await createMemory({
@@ -105,6 +187,8 @@ describe("updateStudent", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
 
     expect(updated?.name).toBe("林小满（小满）");
@@ -163,6 +247,8 @@ describe("getStudentCardStats", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
     const other = await createStudent({
       name: "陈一鸣",
@@ -170,6 +256,8 @@ describe("getStudentCardStats", () => {
       subjects: "英语",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
 
     await createMemory({
@@ -248,6 +336,8 @@ describe("getStudentDetail", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
     const other = await createStudent({
       name: "陈一鸣",
@@ -255,6 +345,8 @@ describe("getStudentDetail", () => {
       subjects: "英语",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
 
     const low = await createMemory({
@@ -344,6 +436,8 @@ describe("getStudentDetail", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
 
     for (let day = 1; day <= 12; day += 1) {
@@ -450,6 +544,8 @@ describe("saveExtractedMemories", () => {
       subjects: "数学",
       status: "在读",
       note: null,
+      renewalStatus: null,
+      renewalPlan: null,
     });
     const existing = await createMemory({
       scope: "student",
