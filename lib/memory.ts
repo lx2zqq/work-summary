@@ -102,20 +102,6 @@ export function formatMemoryRemaining(
   return days === 0 ? "今天到期" : `剩余 ${days} 天`;
 }
 
-const FOLLOW_UP_URGENT_WINDOW_MS = 3 * DAY_MS;
-
-/** 手动添加的续费提醒或 3 天内到期的紧急提醒优先展示 */
-function isPriorityFollowUpMemory(memory: Memory, now: number): boolean {
-  if (memory.sourceDate === null && memory.category === "报名续费") {
-    return true;
-  }
-
-  if (!memory.expiresAt) return false;
-
-  const expiresAt = new Date(memory.expiresAt).getTime();
-  return Number.isFinite(expiresAt) && expiresAt - now <= FOLLOW_UP_URGENT_WINDOW_MS;
-}
-
 /**
  * 首页「近期跟进」的本地筛选口径，和 listUpcomingFollowUpMemories 保持一致。
  * 演示页没有数据库，用它从内存记忆里挑出同样的数据。
@@ -140,16 +126,11 @@ export function selectUpcomingFollowUpMemories(
       const expiresAt = new Date(memory.expiresAt).getTime();
       return Number.isFinite(expiresAt) && expiresAt > now;
     })
-    .sort((a, b) => {
-      const priorityA = isPriorityFollowUpMemory(a, now) ? 0 : 1;
-      const priorityB = isPriorityFollowUpMemory(b, now) ? 0 : 1;
-
-      return (
-        priorityA - priorityB ||
+    .sort(
+      (a, b) =>
         (a.expiresAt ?? "").localeCompare(b.expiresAt ?? "") ||
-        b.importance - a.importance
-      );
-    })
+        b.importance - a.importance,
+    )
     .slice(0, limit);
 }
 

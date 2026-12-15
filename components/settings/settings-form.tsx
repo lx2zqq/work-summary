@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { todayISO } from "@/lib/date";
 import { resetGenerationStore } from "@/lib/generation-store";
 import { resetPageStateStore } from "@/lib/page-state-store";
+import { clearParentScriptCache } from "@/lib/parent-script-cache";
 import { invalidateRouterCache } from "@/lib/router-cache";
 import { SAMPLE_DRAFT } from "@/lib/sample";
 import { renderReview } from "@/lib/template";
@@ -139,6 +140,7 @@ export function SettingsForm({
 
       resetGenerationStore();
       resetPageStateStore();
+      clearParentScriptCache();
       router.replace("/login");
       router.refresh();
     } catch (error) {

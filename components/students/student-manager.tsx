@@ -18,12 +18,11 @@ import {
 import { avatarTone } from "@/lib/avatar-tone";
 import { daysSinceDate, formatDateShort, todayISO } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
-import type { ParentScriptCache } from "@/lib/parent-script-cache";
+import { deleteStudentParentScriptCache } from "@/lib/parent-script-cache";
 import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   RENEWAL_STATUSES,
   type Memory,
-  type MemoryInput,
   type RenewalStatus,
   type ReviewSnippet,
   type Student,
@@ -127,11 +126,6 @@ export type StudentStore = {
   remove: (id: string) => Promise<void>;
 };
 
-/** 演示模式用内存实现创建提醒；生产不传，走 /api/memories */
-export type ReminderMemoryStore = {
-  save: (id: string | null, input: MemoryInput) => Promise<Memory>;
-};
-
 export function StudentManager({
   initialStudents,
   initialStats,
@@ -139,7 +133,6 @@ export function StudentManager({
   memories = [],
   reviews = [],
   demoMode = false,
-  memoryStore,
   today,
 }: {
   initialStudents: Student[];
@@ -149,7 +142,6 @@ export function StudentManager({
   memories?: Memory[];
   reviews?: ReviewSnippet[];
   demoMode?: boolean;
-  memoryStore?: ReminderMemoryStore;
   /** 统一日期基准，避免服务端与浏览器时区不同造成水合不一致 */
   today?: string;
 }) {
@@ -176,9 +168,6 @@ export function StudentManager({
   const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [detailStudent, setDetailStudent] = useState<Student | null>(null);
-  const [memoryCountDelta, setMemoryCountDelta] = useState<
-    Record<string, number>
-  >({});
 
   // 只保留筛选条件和滚动位置，弹窗打开状态不恢复
   usePersistedPageState(pageKey, { query, statusFilter, renewalFilter });
@@ -192,8 +181,6 @@ export function StudentManager({
   const renewalAbortRef = useRef<AbortController | null>(null);
   // 详情抽屉按需加载后的内存缓存；编辑、删除或服务端统计刷新后失效
   const detailCacheRef = useRef<Map<string, StudentDetailData>>(new Map());
-  // 家长沟通话术按学生缓存，刷新页面清空
-  const scriptCacheRef = useRef<ParentScriptCache>(new Map());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -209,14 +196,6 @@ export function StudentManager({
   useEffect(() => {
     detailCacheRef.current.clear();
   }, [initialStats]);
-
-  // 服务端统计更新时清掉本地增量，避免和最新 initialStats 叠加
-  const [statsSnapshot, setStatsSnapshot] = useState(initialStats);
-
-  if (statsSnapshot !== initialStats) {
-    setStatsSnapshot(initialStats);
-    setMemoryCountDelta({});
-  }
 
   // 服务端刷新后同步 props；在渲染期间比较，避免 effect 里 setState
   const [initialSnapshot, setInitialSnapshot] = useState(initialStudents);
@@ -293,13 +272,6 @@ export function StudentManager({
         (memory.studentId === student.id ||
           (!memory.studentId && memory.studentName === student.name)),
     );
-  }
-
-  function handleMemoryAdded(studentId: string) {
-    setMemoryCountDelta((previous) => ({
-      ...previous,
-      [studentId]: (previous[studentId] ?? 0) + 1,
-    }));
   }
 
   function reviewsFor(student: Student): ReviewSnippet[] {
@@ -388,7 +360,7 @@ export function StudentManager({
       // 改名或改状态后，缓存里的详情可能已经过期
       if (editing) {
         detailCacheRef.current.delete(editing.id);
-        scriptCacheRef.current.delete(editing.id);
+        deleteStudentParentScriptCache(editing.id, demoMode);
       }
 
       setStudents((previous) =>
@@ -528,7 +500,7 @@ export function StudentManager({
       }
 
       detailCacheRef.current.delete(target.id);
-      scriptCacheRef.current.delete(target.id);
+      deleteStudentParentScriptCache(target.id, demoMode);
       setStudents((previous) =>
         previous.filter((item) => item.id !== target.id),
       );
@@ -685,21 +657,13 @@ export function StudentManager({
         <div className="grid gap-3 sm:grid-cols-2">
           {filtered.map((student) => {
             // 演示模式继续用内存数据算，正式模式直接读服务端统计
-            const baseStats = demoMode
+            const stats = demoMode
               ? {
                   memoryCount: memoriesFor(student).length,
                   lastReviewDate:
                     reviewsFor(student)[0]?.reviewDate ?? null,
                 }
               : (initialStats?.[student.id] ?? EMPTY_STATS);
-            const stats = demoMode
-              ? baseStats
-              : {
-                  ...baseStats,
-                  memoryCount:
-                    baseStats.memoryCount +
-                    (memoryCountDelta[student.id] ?? 0),
-                };
             const followUpHint = getFollowUpHint(
               student,
               stats.lastReviewDate,
@@ -979,13 +943,6 @@ export function StudentManager({
         demoMode={demoMode}
         detailCache={detailCacheRef}
         onSaveRenewal={handleSaveRenewal}
-        onCreateReminder={
-          demoMode && memoryStore
-            ? (input) => memoryStore.save(null, input)
-            : undefined
-        }
-        onMemoryAdded={handleMemoryAdded}
-        scriptCache={scriptCacheRef}
       />
     </div>
   );

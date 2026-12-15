@@ -9,30 +9,21 @@ import {
   StickyNote,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { Textarea } from "@/components/ui/input";
-import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { avatarTone } from "@/lib/avatar-tone";
 import { formatDateCN } from "@/lib/date";
-import {
-  formatMemoryImportance,
-  formatMemoryRemaining,
-  isMemoryActiveUnexpired,
-  normalizeMemoryText,
-} from "@/lib/memory";
-import type { ParentScriptCacheRef } from "@/lib/parent-script-cache";
+import { formatMemoryImportance } from "@/lib/memory";
 import { reviewSummary } from "@/lib/review-text";
-import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   RENEWAL_STATUSES,
   type Memory,
-  type MemoryInput,
   type RenewalStatus,
   type ReviewSnippet,
   type Student,
@@ -77,28 +68,6 @@ const EMPTY_RENEWAL_DRAFT: RenewalDraftState = {
   plan: "",
 };
 
-type ReminderTtl = "3" | "7" | "14";
-
-const REMINDER_TTL_OPTIONS: Array<{ value: ReminderTtl; label: string }> = [
-  { value: "3", label: "3 天" },
-  { value: "7", label: "7 天" },
-  { value: "14", label: "14 天" },
-];
-
-type ReminderFormState = {
-  studentId: string | null;
-  open: boolean;
-  content: string;
-  ttlDays: ReminderTtl;
-};
-
-const EMPTY_REMINDER_FORM: ReminderFormState = {
-  studentId: null,
-  open: false,
-  content: "",
-  ttlDays: "7",
-};
-
 function StatsSkeleton() {
   return (
     <div
@@ -141,9 +110,6 @@ export function StudentDetail({
   demoMode = false,
   detailCache,
   onSaveRenewal,
-  onCreateReminder,
-  onMemoryAdded,
-  scriptCache,
 }: {
   student: Student | null;
   open: boolean;
@@ -157,12 +123,6 @@ export function StudentDetail({
     renewalStatus: RenewalStatus | null;
     renewalPlan: string | null;
   }) => Promise<Student>;
-  /** 演示模式：用内存实现创建提醒，正式模式走 /api/memories */
-  onCreateReminder?: (input: MemoryInput) => Promise<Memory>;
-  /** 详情里新增记忆后通知列表同步卡片上的记忆条数 */
-  onMemoryAdded?: (studentId: string) => void;
-  /** 家长沟通话术缓存，关闭抽屉或切换学生后保留已生成内容 */
-  scriptCache?: ParentScriptCacheRef;
 }) {
   // 只记录异步请求结果；缓存命中时直接读父组件的 detailCache，不重复拉取
   const [result, setResult] = useState<{
@@ -178,11 +138,6 @@ export function StudentDetail({
     null,
   );
   const [savingRenewal, setSavingRenewal] = useState(false);
-  const [reminderForm, setReminderForm] =
-    useState<ReminderFormState>(EMPTY_REMINDER_FORM);
-  const [savingReminder, setSavingReminder] = useState(false);
-  const [, setDetailVersion] = useState(0);
-  const mountedRef = useRef(true);
 
   const studentId = student?.id ?? null;
 
@@ -192,17 +147,7 @@ export function StudentDetail({
     setLastStudentId(studentId);
     setRenewalEditingFor(null);
     setRenewalDraft(EMPTY_RENEWAL_DRAFT);
-    setReminderForm(EMPTY_REMINDER_FORM);
-    setSavingReminder(false);
   }
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (demoMode || !open || !studentId) return;
@@ -255,8 +200,6 @@ export function StudentDetail({
       setResult(null);
       setRenewalEditingFor(null);
       setRenewalDraft(EMPTY_RENEWAL_DRAFT);
-      setReminderForm(EMPTY_REMINDER_FORM);
-      setSavingReminder(false);
     }
     onOpenChange(next);
   }
@@ -345,140 +288,6 @@ export function StudentDetail({
   const lastReviewShort = lastReview
     ? lastReview.slice(5).replace("-", "/")
     : null;
-
-  const reminderOpen = reminderForm.studentId === student.id && reminderForm.open;
-  const activeRenewalReminders = viewMemories.filter(
-    (memory) =>
-      memory.lifecycle === "ephemeral" &&
-      memory.category === "报名续费" &&
-      isMemoryActiveUnexpired(memory),
-  );
-
-  function startReminder() {
-    const plan = (activeStudent.renewalPlan ?? "").trim();
-    // 预填只截取前 60 字，避免把整段私人续费计划直接写进可共享的记忆
-    const content = Array.from(plan).slice(0, 60).join("");
-    setReminderForm({
-      studentId: activeStudent.id,
-      open: true,
-      content,
-      ttlDays: "7",
-    });
-  }
-
-  function cancelReminder() {
-    setReminderForm(EMPTY_REMINDER_FORM);
-  }
-
-  function mergeMemoryIntoDetail(memory: Memory, targetStudentId: string) {
-    const cache = detailCache?.current;
-    const cached = cache?.get(targetStudentId);
-
-    if (cache && cached) {
-      cache.set(targetStudentId, {
-        ...cached,
-        memories: [
-          memory,
-          ...cached.memories.filter((item) => item.id !== memory.id),
-        ],
-      });
-    }
-
-    setResult((current) => {
-      if (
-        !current ||
-        current.studentId !== targetStudentId ||
-        !current.data
-      ) {
-        return current;
-      }
-
-      return {
-        ...current,
-        data: {
-          ...current.data,
-          memories: [
-            memory,
-            ...current.data.memories.filter((item) => item.id !== memory.id),
-          ],
-        },
-      };
-    });
-    setDetailVersion((value) => value + 1);
-  }
-
-  async function handleAddReminder() {
-    if (savingReminder || reminderForm.studentId !== activeStudent.id) return;
-
-    const content = reminderForm.content.trim();
-    if (!content) return;
-
-    const normalizedContent = normalizeMemoryText(content);
-    const duplicate = viewMemories.some(
-      (memory) =>
-        memory.lifecycle === "ephemeral" &&
-        isMemoryActiveUnexpired(memory) &&
-        normalizeMemoryText(memory.content) === normalizedContent,
-    );
-
-    if (duplicate) {
-      toast.info("已有相同提醒，无需重复添加");
-      return;
-    }
-
-    const targetId = activeStudent.id;
-    const input: MemoryInput = {
-      scope: "student",
-      studentId: targetId,
-      studentName: activeStudent.name,
-      category: "报名续费",
-      content,
-      importance: 2,
-      lifecycle: "ephemeral",
-      ttlDays: Number(reminderForm.ttlDays) as 3 | 7 | 14,
-    };
-
-    setSavingReminder(true);
-
-    try {
-      let memory: Memory;
-
-      if (demoMode) {
-        if (!onCreateReminder) throw new Error("暂不支持添加提醒");
-        memory = await onCreateReminder(input);
-      } else {
-        const response = await fetch("/api/memories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        });
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          memory?: Memory;
-        };
-
-        if (!response.ok || !data.memory) {
-          throw new Error(data.error || "添加提醒失败");
-        }
-
-        memory = data.memory;
-        invalidateRouterCache();
-      }
-
-      if (!mountedRef.current) return;
-
-      mergeMemoryIntoDetail(memory, targetId);
-      onMemoryAdded?.(targetId);
-      setReminderForm(EMPTY_REMINDER_FORM);
-      toast.success("已加入首页近期跟进");
-    } catch (error) {
-      if (mountedRef.current) {
-        toast.error(error instanceof Error ? error.message : "添加提醒失败");
-      }
-    } finally {
-      if (mountedRef.current) setSavingReminder(false);
-    }
-  }
 
   return (
     <Drawer open={open} onOpenChange={handleOpenChange}>
@@ -585,24 +394,13 @@ export function StudentDetail({
               ) : null}
             </h3>
             {editingRenewal ? null : (
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={startReminder}
-                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
-                >
-                  设为提醒
-                </button>
-                <button
-                  type="button"
-                  onClick={startEditingRenewal}
-                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
-                >
-                  {student.renewalStatus || student.renewalPlan
-                    ? "编辑"
-                    : "添加"}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={startEditingRenewal}
+                className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+              >
+                {student.renewalStatus || student.renewalPlan ? "编辑" : "添加"}
+              </button>
             )}
           </div>
 
@@ -668,98 +466,14 @@ export function StudentDetail({
                 </div>
               </div>
             </div>
+          ) : student.renewalPlan ? (
+            <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
+              {student.renewalPlan}
+            </p>
           ) : (
-            <>
-              {student.renewalPlan ? (
-                <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
-                  {student.renewalPlan}
-                </p>
-              ) : (
-                <p className="mt-2 rounded-lg bg-cream-deep/40 px-3 py-2 text-xs text-ink-soft">
-                  暂未填写续费计划
-                </p>
-              )}
-
-              {activeRenewalReminders.length > 0 ? (
-                <ul className="mt-2 space-y-1" aria-label="已有续费提醒">
-                  {activeRenewalReminders.map((memory) => {
-                    const remaining = formatMemoryRemaining(
-                      memory.expiresAt,
-                    );
-
-                    return (
-                      <li
-                        key={memory.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-line/60 bg-cream/40 px-2.5 py-1.5 text-[11px] text-ink"
-                      >
-                        <span className="min-w-0 truncate">
-                          {memory.content}
-                        </span>
-                        {remaining ? (
-                          <span className="shrink-0 text-ink-soft">
-                            {remaining}
-                          </span>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-
-              {reminderOpen ? (
-                <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
-                  <Textarea
-                    value={reminderForm.content}
-                    onChange={(event) =>
-                      setReminderForm((current) => ({
-                        ...current,
-                        studentId: student.id,
-                        content: event.target.value,
-                      }))
-                    }
-                    placeholder="提醒内容"
-                    rows={2}
-                    maxLength={60}
-                    className="bg-paper text-xs"
-                    aria-label="提醒内容"
-                  />
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Segmented<ReminderTtl>
-                      options={REMINDER_TTL_OPTIONS}
-                      value={reminderForm.ttlDays}
-                      onChange={(ttlDays) =>
-                        setReminderForm((current) => ({
-                          ...current,
-                          studentId: student.id,
-                          ttlDays,
-                        }))
-                      }
-                      ariaLabel="提醒有效期"
-                      className="[&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
-                    />
-
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={cancelReminder}
-                      >
-                        取消
-                      </Button>
-                      <Button
-                        size="sm"
-                        loading={savingReminder}
-                        disabled={!reminderForm.content.trim() || savingReminder}
-                        onClick={() => void handleAddReminder()}
-                      >
-                        添加提醒
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-            </>
+            <p className="mt-2 rounded-lg bg-cream-deep/40 px-3 py-2 text-xs text-ink-soft">
+              暂未填写续费计划
+            </p>
           )}
         </section>
 
@@ -773,7 +487,6 @@ export function StudentDetail({
               memories={viewMemories}
               reviews={viewReviews}
               demoMode={demoMode}
-              cache={scriptCache}
             />
 
             <section className="mt-5">

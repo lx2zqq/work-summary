@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildRenewalPlanExtraNote,
   changeParentScriptScenario,
   changeParentScriptTone,
+  clearParentScriptCache,
+  deleteStudentParentScriptCache,
+  fillParentScriptExtraNoteFromRenewalPlan,
+  getParentScriptCache,
   getParentScriptCacheEntry,
   getParentScriptKey,
   resolveNextDemoVariant,
@@ -113,5 +118,69 @@ describe("parent script cache", () => {
 
     expect(entry.open).toBe(true);
     expect(entry.extraNote).toBe("这周自习很认真");
+  });
+});
+
+describe("模块级话术缓存", () => {
+  afterEach(() => {
+    clearParentScriptCache();
+  });
+
+  it("正式与演示使用互相隔离的缓存", () => {
+    const appCache = getParentScriptCache();
+    const demoCache = getParentScriptCache(true);
+
+    expect(appCache).not.toBe(demoCache);
+
+    deleteStudentParentScriptCache("student-1");
+    appCache.set("student-1", createEntry());
+    demoCache.set("student-2", createEntry());
+
+    expect(appCache.has("student-1")).toBe(true);
+    expect(demoCache.has("student-1")).toBe(false);
+    expect(appCache.has("student-2")).toBe(false);
+    expect(demoCache.has("student-2")).toBe(true);
+
+    clearParentScriptCache(false);
+    expect(appCache.size).toBe(0);
+    expect(demoCache.size).toBe(1);
+
+    clearParentScriptCache(true);
+    expect(demoCache.size).toBe(0);
+  });
+
+  it("按模式删除学生缓存，不传参数时清空正式与演示两个缓存", () => {
+    const appCache = getParentScriptCache();
+    const demoCache = getParentScriptCache(true);
+    appCache.set("student-1", createEntry());
+    appCache.set("student-2", createEntry());
+    demoCache.set("student-1", createEntry());
+
+    deleteStudentParentScriptCache("student-1");
+    expect(appCache.has("student-1")).toBe(false);
+    expect(appCache.has("student-2")).toBe(true);
+    expect(demoCache.has("student-1")).toBe(true);
+
+    deleteStudentParentScriptCache("student-1", true);
+    expect(demoCache.has("student-1")).toBe(false);
+
+    clearParentScriptCache();
+    expect(appCache.size).toBe(0);
+    expect(demoCache.size).toBe(0);
+  });
+
+  it("续费计划转补充要点按 300 字截断", () => {
+    expect(buildRenewalPlanExtraNote("  打算续费数学  ")).toBe("打算续费数学");
+    expect(buildRenewalPlanExtraNote(null)).toBe("");
+    expect(buildRenewalPlanExtraNote("😀".repeat(320))).toBe("😀".repeat(300));
+
+    const filled = fillParentScriptExtraNoteFromRenewalPlan(
+      createEntry(),
+      "计划寒假续费数学",
+    );
+    expect(filled.extraNote).toBe("计划寒假续费数学");
+
+    const empty = createEntry();
+    expect(fillParentScriptExtraNoteFromRenewalPlan(empty, "   ")).toBe(empty);
   });
 });

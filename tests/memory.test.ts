@@ -742,7 +742,7 @@ describe("selectUpcomingFollowUpMemories", () => {
     ).toEqual(["soon-high", "soon-low"]);
   });
 
-  it("手动续费提醒和 3 天内到期的提醒优先展示", () => {
+  it("续费类提醒和紧急提醒都不特殊置顶，统一按到期时间升序、重要度降序", () => {
     const memories = [
       memory({
         id: "normal-5d",
@@ -771,7 +771,7 @@ describe("selectUpcomingFollowUpMemories", () => {
       selectUpcomingFollowUpMemories(memories, { now }).map(
         (item) => item.id,
       ),
-    ).toEqual(["urgent-1d", "manual-14d", "normal-5d"]);
+    ).toEqual(["urgent-1d", "normal-5d", "manual-14d"]);
   });
 });
 

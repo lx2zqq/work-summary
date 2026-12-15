@@ -24,7 +24,7 @@ const MAX_REVIEW_EXCERPTS = 6;
 const MAX_REVIEW_EXCERPT_CHARS = 1800;
 const MAX_MEMORIES = 30;
 const MAX_MEMORY_CONTENT_CHARS = 300;
-const MAX_EXTRA_NOTE_CHARS = 100;
+const MAX_EXTRA_NOTE_CHARS = 300;
 const MAX_PREVIOUS_SCRIPT_CHARS = 600;
 
 export const PARENT_SCRIPT_SCENARIO_LABELS: Record<
@@ -222,6 +222,7 @@ ${TONE_RULES[tone]}
 - 称呼自然使用“家长您好”“妈妈您好”“爸爸您好”等通用表达，不要出现“[家长姓氏]”之类的占位符。
 - 只输出纯微信可直接发送的正文：不要 Markdown 符号、不要标题、不要分点列表、不要解释，也不要用引号包裹全文。
 - 如果输入里提供了上一版话术，必须换一个切入角度和表达方式重写，避免复读。
+- 如果输入里提供了【学管本次主动补充的要点】，它是学管本次主动补充的沟通重点或内部计划，请作为本次沟通方向自然融入话术，但必须转译成面向家长的委婉、得体措辞，不要生硬照搬内部表述（例如将“用现有课时消耗”转化为自然的后续课时安排沟通）。
 
 【输出 JSON】
 {"script":"话术正文"}`;
@@ -248,7 +249,9 @@ export function buildParentScriptMessages(
   ];
 
   if (extraNote) {
-    parts.push(`【补充要点】\n${extraNote}`);
+    parts.push(
+      `【学管本次主动补充的要点（学管自己的备忘/沟通意图，请自然转化为面向家长的得体表达，不要照抄内部口吻）】\n${extraNote}`,
+    );
   }
   if (previousScript) {
     parts.push(`【上一版话术（请换一个切入角度重写，避免复读）】\n${previousScript}`);

@@ -5,8 +5,7 @@ import { PageHeading } from "@/components/page-heading";
 import { StudentManager } from "@/components/students/student-manager";
 
 export function DemoStudentsView() {
-  const { today, students, memories, reviews, studentStore, memoryStore } =
-    useDemo();
+  const { today, students, memories, reviews, studentStore } = useDemo();
 
   return (
     <div className="space-y-4">
@@ -16,7 +15,6 @@ export function DemoStudentsView() {
         memories={memories}
         reviews={reviews}
         store={studentStore}
-        memoryStore={memoryStore}
         today={today}
         demoMode
       />

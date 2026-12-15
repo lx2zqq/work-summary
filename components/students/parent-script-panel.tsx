@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, MessageCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { copyText } from "@/lib/clipboard";
 import { buildDemoParentScript } from "@/lib/demo-parent-script";
@@ -12,8 +12,11 @@ import { isMemoryActiveUnexpired } from "@/lib/memory";
 import {
   changeParentScriptScenario,
   changeParentScriptTone,
+  fillParentScriptExtraNoteFromRenewalPlan,
+  getParentScriptCache,
   getParentScriptCacheEntry,
   getParentScriptKey,
+  MAX_PARENT_SCRIPT_EXTRA_NOTE_CHARS,
   resolveNextDemoVariant,
   saveGeneratedParentScript,
   setParentScriptOpen,
@@ -50,7 +53,7 @@ type Props = {
   memories: Memory[];
   reviews: ReviewSnippet[];
   demoMode?: boolean;
-  /** 父组件持有的缓存 ref，同一学生会话内保留已生成的话术 */
+  /** 可选注入缓存 ref，方便单测隔离；默认读写模块级缓存 */
   cache?: ParentScriptCacheRef;
 };
 
@@ -61,8 +64,9 @@ export function ParentScriptPanel({
   demoMode = false,
   cache,
 }: Props) {
-  const [fallbackCache] = useState<ParentScriptCache>(() => new Map());
-  const cacheMap: ParentScriptCache = cache ? cache.current : fallbackCache;
+  const cacheMap: ParentScriptCache = cache
+    ? cache.current
+    : getParentScriptCache(demoMode);
   const studentId = student.id;
 
   const [entry, setEntryState] = useState<ParentScriptCacheEntry>(() =>
@@ -94,7 +98,9 @@ export function ParentScriptPanel({
 
   const open = entry.open ?? false;
   const currentKey = getParentScriptKey(entry.scenario, entry.tone);
-  const script = entry.scripts[currentKey]?.script ?? "";
+  const currentScript = entry.scripts[currentKey];
+  const script = currentScript?.script ?? "";
+  const hasGeneratedScript = currentScript !== undefined;
   const hasScriptMaterials =
     memories.some((memory) => isMemoryActiveUnexpired(memory)) ||
     reviews.length > 0 ||
@@ -114,6 +120,13 @@ export function ParentScriptPanel({
     if (loading !== null) return;
     setError(null);
     updateEntry((current) => changeParentScriptTone(current, tone));
+  }
+
+  function handleFillRenewalPlan() {
+    if (loading !== null) return;
+    updateEntry((current) =>
+      fillParentScriptExtraNoteFromRenewalPlan(current, student.renewalPlan),
+    );
   }
 
   async function handleGenerate(regenerate: boolean) {
@@ -282,13 +295,25 @@ export function ParentScriptPanel({
           />
 
           <div className="space-y-1">
-            <label
-              htmlFor={`parent-script-note-${student.id}`}
-              className="block text-[11px] text-ink-soft"
-            >
-              补充要点（选填）
-            </label>
-            <Input
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor={`parent-script-note-${student.id}`}
+                className="block text-[11px] text-ink-soft"
+              >
+                补充要点（选填）
+              </label>
+              {student.renewalPlan?.trim() ? (
+                <button
+                  type="button"
+                  onClick={handleFillRenewalPlan}
+                  disabled={loading !== null}
+                  className="shrink-0 text-[11px] text-brand-deep hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
+                >
+                  填入续费计划
+                </button>
+              ) : null}
+            </div>
+            <Textarea
               id={`parent-script-note-${student.id}`}
               value={entry.extraNote}
               onChange={(event) => {
@@ -298,8 +323,9 @@ export function ParentScriptPanel({
                 );
               }}
               placeholder="如：下个月课时快完了、这周自习很认真"
-              maxLength={100}
-              className="h-9 text-xs"
+              rows={2}
+              maxLength={MAX_PARENT_SCRIPT_EXTRA_NOTE_CHARS}
+              className="bg-paper text-xs"
               disabled={loading !== null}
             />
           </div>
@@ -325,7 +351,7 @@ export function ParentScriptPanel({
             <p className="text-[11px] text-danger">{error}</p>
           ) : null}
 
-          {script ? (
+          {hasGeneratedScript ? (
             <div className="space-y-2">
               <Textarea
                 value={script}

@@ -940,15 +940,13 @@ export async function listPendingArchiveMemories(
 }
 
 /**
- * 首页「近期跟进」：仍有效且快到期的阶段性记忆。
- * 手动添加的续费提醒或 3 天内到期的紧急提醒置顶，其余按到期时间升序、重要度降序。
+ * 首页「近期跟进」：仍有效且快到期的阶段性记忆，
+ * 按到期时间升序、重要度降序排列。
  */
 export async function listUpcomingFollowUpMemories(
   limit = 20,
 ): Promise<Memory[]> {
   const now = new Date();
-  const urgentUntil = addDays(now, 3);
-  const urgentUntilParam = urgentUntil.toISOString();
 
   const rows = await getDb()
     .select()
@@ -961,11 +959,7 @@ export async function listUpcomingFollowUpMemories(
         gt(memories.expiresAt, now),
       ),
     )
-    .orderBy(
-      sql`case when (${memories.sourceDate} is null and ${memories.category} = '报名续费') or ${memories.expiresAt} <= ${urgentUntilParam}::timestamptz then 0 else 1 end`,
-      asc(memories.expiresAt),
-      desc(memories.importance),
-    )
+    .orderBy(asc(memories.expiresAt), desc(memories.importance))
     .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_MEMORY_PAGE));
 
   return rows.map(mapMemory);

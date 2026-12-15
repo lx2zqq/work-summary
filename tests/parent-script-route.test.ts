@@ -131,13 +131,27 @@ describe("POST /api/students/[id]/parent-script", () => {
     const response = await POST(
       makeRequest(MISSING_ID, {
         scenario: "unknown",
-        extraNote: "字".repeat(101),
+        extraNote: "字".repeat(301),
       }),
       params(MISSING_ID),
     );
 
     expect(response.status).toBe(400);
     expect(generateParentScript).not.toHaveBeenCalled();
+  });
+
+  it("补充要点允许到 300 字", async () => {
+    const student = await createTargetStudent();
+    const note = "字".repeat(300);
+
+    const response = await POST(
+      makeRequest(student.id, { scenario: "feedback", extraNote: note }),
+      params(student.id),
+    );
+
+    expect(response.status).toBe(200);
+    const [input] = vi.mocked(generateParentScript).mock.calls[0];
+    expect(input.extraNote).toBe(note);
   });
 
   it("学生不存在时返回 404", async () => {
@@ -231,6 +245,30 @@ describe("POST /api/students/[id]/parent-script", () => {
       previousScript: undefined,
     });
     expect(options?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("未手动传 extraNote 时续费计划不会自动进入生成输入", async () => {
+    const student = await createTargetStudent();
+    await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: student.name,
+      category: "家长沟通",
+      content: "妈妈偏好微信沟通。",
+      importance: 2,
+    });
+
+    const response = await POST(
+      makeRequest(student.id, { scenario: "renewal" }),
+      params(student.id),
+    );
+
+    expect(response.status).toBe(200);
+    const [input] = vi.mocked(generateParentScript).mock.calls[0];
+    expect(input.extraNote).toBeUndefined();
+    const serialized = JSON.stringify(input);
+    expect(serialized).not.toContain("计划寒假续费数学");
+    expect(serialized).not.toContain("家庭变故");
   });
 
   it("只传基础信息、活跃记忆和相关复盘片段，不泄露私有字段", async () => {

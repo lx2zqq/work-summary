@@ -152,7 +152,7 @@ export const studentInputSchema = z.object({
 export const parentScriptInputSchema = z.object({
   scenario: z.enum(PARENT_SCRIPT_SCENARIOS),
   tone: z.enum(PARENT_SCRIPT_TONES).default("warm"),
-  extraNote: z.string().trim().max(100, "补充要点太长了").optional(),
+  extraNote: z.string().trim().max(300, "补充要点太长了").optional(),
   previousScript: z.string().trim().max(600, "上一版话术太长了").optional(),
 });
 

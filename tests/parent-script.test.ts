@@ -186,19 +186,43 @@ describe("buildParentScriptMessages", () => {
     expect(prompt).toContain("完成校内数学作业");
     expect(prompt).not.toContain("陈一鸣");
     expect(prompt).toContain("下个月课时快完了");
+    expect(prompt).toContain(
+      "【学管本次主动补充的要点（学管自己的备忘/沟通意图，请自然转化为面向家长的得体表达，不要照抄内部口吻）】",
+    );
     expect(prompt).toContain("上一版的话术");
     expect(prompt).toContain("续费切入");
     expect(prompt).toContain("简短直接");
     expect(prompt).toContain("严禁编造未出现的分数、考试名次");
     expect(prompt).toContain("不要出现“[家长姓氏]”");
     expect(prompt).toContain("换一个切入角度");
+    expect(prompt).toContain("必须转译成面向家长的委婉、得体措辞");
+    expect(prompt).toContain("用现有课时消耗");
+  });
+
+  it("补充要点允许到 300 字，超出部分按码点截断", () => {
+    const exact = "字".repeat(300);
+    const exactPrompt = buildParentScriptMessages(
+      baseInput({ extraNote: exact }),
+    )
+      .map((message) => message.content)
+      .join("\n");
+    expect(exactPrompt).toContain(exact);
+
+    const overflow = `${"字".repeat(300)}结尾`;
+    const overflowPrompt = buildParentScriptMessages(
+      baseInput({ extraNote: overflow }),
+    )
+      .map((message) => message.content)
+      .join("\n");
+    expect(overflowPrompt).toContain("字".repeat(300));
+    expect(overflowPrompt).not.toContain("结尾");
   });
 
   it("没有补充要点和上一版时不输出对应区块", () => {
     const messages = buildParentScriptMessages(baseInput());
     const prompt = messages.map((message) => message.content).join("\n");
 
-    expect(prompt).not.toContain("【补充要点】");
+    expect(prompt).not.toContain("【学管本次主动补充的要点（");
     expect(prompt).not.toContain("【上一版话术");
     expect(prompt).toContain("学情反馈");
     expect(prompt).toContain("温和自然");

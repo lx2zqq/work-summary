@@ -1016,7 +1016,7 @@ describe("listUpcomingFollowUpMemories", () => {
     ]);
   });
 
-  it("手动添加的续费提醒和 3 天内到期提醒优先展示", async () => {
+  it("续费类提醒和紧急提醒都不特殊置顶，统一按到期时间升序、重要度降序", async () => {
     const now = Date.now();
     const normal = await createMemory({
       ...baseInput,
@@ -1044,8 +1044,8 @@ describe("listUpcomingFollowUpMemories", () => {
     const result = await listUpcomingFollowUpMemories(20);
     expect(result.map((item) => item.id)).toEqual([
       urgent.id,
-      manualRenewal.id,
       normal.id,
+      manualRenewal.id,
     ]);
   });
 });

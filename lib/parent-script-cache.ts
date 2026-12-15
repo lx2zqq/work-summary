@@ -15,9 +15,47 @@ export type ParentScriptCacheEntry = {
   scripts: Partial<Record<ParentScriptKey, CachedParentScript>>;
 };
 
-/** 学生维度的话术内存缓存，挂在父组件 useRef 上，刷新页面清空 */
+/** 学生维度的话术内存缓存，模块级按正式/演示隔离，刷新页面或退出登录清空 */
 export type ParentScriptCache = Map<string, ParentScriptCacheEntry>;
 export type ParentScriptCacheRef = { current: ParentScriptCache };
+
+const parentScriptCaches: Record<"app" | "demo", ParentScriptCache> = {
+  app: new Map(),
+  demo: new Map(),
+};
+
+/** 正式与演示各用一份缓存，避免切换模式时串数据 */
+export function getParentScriptCache(demoMode = false): ParentScriptCache {
+  return demoMode ? parentScriptCaches.demo : parentScriptCaches.app;
+}
+
+export function deleteStudentParentScriptCache(
+  studentId: string,
+  demoMode = false,
+): void {
+  getParentScriptCache(demoMode).delete(studentId);
+}
+
+/** 不传 demoMode 时清空正式与演示两个缓存 */
+export function clearParentScriptCache(demoMode?: boolean): void {
+  if (demoMode === undefined) {
+    parentScriptCaches.app.clear();
+    parentScriptCaches.demo.clear();
+    return;
+  }
+
+  getParentScriptCache(demoMode).clear();
+}
+
+export const MAX_PARENT_SCRIPT_EXTRA_NOTE_CHARS = 300;
+
+/** 把续费计划转成可编辑的补充要点，按码点截断避免超长 */
+export function buildRenewalPlanExtraNote(
+  renewalPlan: string | null | undefined,
+): string {
+  const plan = (renewalPlan ?? "").trim();
+  return Array.from(plan).slice(0, MAX_PARENT_SCRIPT_EXTRA_NOTE_CHARS).join("");
+}
 
 export function createParentScriptEntry(): ParentScriptCacheEntry {
   return {
@@ -69,6 +107,17 @@ export function updateParentScriptExtraNote(
   extraNote: string,
 ): ParentScriptCacheEntry {
   return { ...entry, extraNote };
+}
+
+export function fillParentScriptExtraNoteFromRenewalPlan(
+  entry: ParentScriptCacheEntry,
+  renewalPlan: string | null | undefined,
+): ParentScriptCacheEntry {
+  if (!renewalPlan?.trim()) return entry;
+  return updateParentScriptExtraNote(
+    entry,
+    buildRenewalPlanExtraNote(renewalPlan),
+  );
 }
 
 export function setParentScriptOpen(

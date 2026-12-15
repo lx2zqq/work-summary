@@ -6,6 +6,7 @@ import {
   memoryInputSchema,
   demoWeeklyExportRequestSchema,
   memoryLifecycleActionSchema,
+  parentScriptInputSchema,
   saveReviewSchema,
   studentInputSchema,
   weeklyReportContentSchema,
@@ -444,6 +445,24 @@ describe("demoWeeklyExportRequestSchema", () => {
           ...buildWeeklyContent(),
           reflection: "字".repeat(4001),
         },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("parentScriptInputSchema", () => {
+  it("补充要点允许到 300 字，超过 300 字拒绝", () => {
+    expect(
+      parentScriptInputSchema.safeParse({
+        scenario: "feedback",
+        extraNote: "字".repeat(300),
+      }).success,
+    ).toBe(true);
+
+    expect(
+      parentScriptInputSchema.safeParse({
+        scenario: "feedback",
+        extraNote: "字".repeat(301),
       }).success,
     ).toBe(false);
   });
