@@ -9,7 +9,9 @@ import {
   formatFollowUpInputLine,
   formatMemoriesForPrompt,
   formatMemoryRemaining,
+  hasFollowUpInputLine,
   hasSameMemoryContent,
+  isMemoryActiveUnexpired,
   isMemoryExtractionStale,
   isStudentGroupCollapsed,
   memorySimilarity,
@@ -739,6 +741,90 @@ describe("selectUpcomingFollowUpMemories", () => {
       ),
     ).toEqual(["soon-high", "soon-low"]);
   });
+
+  it("手动续费提醒和 3 天内到期的提醒优先展示", () => {
+    const memories = [
+      memory({
+        id: "normal-5d",
+        category: "家长沟通",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-12-02T10:00:00.000Z",
+      }),
+      memory({
+        id: "manual-14d",
+        scope: "student",
+        studentName: "陈一鸣",
+        category: "报名续费",
+        sourceDate: null,
+        lifecycle: "ephemeral",
+        expiresAt: "2026-12-11T10:00:00.000Z",
+      }),
+      memory({
+        id: "urgent-1d",
+        category: "家长沟通",
+        lifecycle: "ephemeral",
+        expiresAt: "2026-11-28T10:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      selectUpcomingFollowUpMemories(memories, { now }).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["urgent-1d", "manual-14d", "normal-5d"]);
+  });
+});
+
+describe("isMemoryActiveUnexpired", () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+
+  it("仅活跃且未过期的记忆可用", () => {
+    expect(
+      isMemoryActiveUnexpired(
+        { status: "active", expiresAt: null },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      isMemoryActiveUnexpired(
+        { status: "active", expiresAt: "2026-11-28T10:00:00.000Z" },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      isMemoryActiveUnexpired(
+        { status: "active", expiresAt: "2026-11-26T10:00:00.000Z" },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      isMemoryActiveUnexpired(
+        { status: "archived", expiresAt: null },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      isMemoryActiveUnexpired(
+        { status: "pending_archive", expiresAt: "2026-11-28T10:00:00.000Z" },
+        now,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("hasFollowUpInputLine", () => {
+  const line = "跟进陈一鸣：家长还在考虑报名。";
+
+  it("按行 trim 后比对是否已存在", () => {
+    expect(hasFollowUpInputLine("今天上了两节课。", line)).toBe(false);
+    expect(
+      hasFollowUpInputLine(`今天上了两节课。\n  ${line}  `, line),
+    ).toBe(true);
+    expect(
+      hasFollowUpInputLine("跟进陈一鸣：家长还在考虑报名", line),
+    ).toBe(false);
+    expect(hasFollowUpInputLine("今天上了两节课。", "   ")).toBe(false);
+  });
 });
 
 describe("follow-up input line", () => {
@@ -769,6 +855,16 @@ describe("follow-up input line", () => {
     );
     expect(appendFollowUpInputLine("今天上了两节课。\n", line)).toBe(
       `今天上了两节课。\n${line}`,
+    );
+  });
+
+  it("已存在相同行时幂等返回，不重复追加", () => {
+    const line = "跟进陈一鸣：家长还在考虑报名。";
+    const existing = `今天上了两节课。\n${line}`;
+
+    expect(appendFollowUpInputLine(existing, line)).toBe(existing);
+    expect(appendFollowUpInputLine(`  今天上了两节课。\n ${line} `, line)).toBe(
+      `  今天上了两节课。\n ${line} `,
     );
   });
 });

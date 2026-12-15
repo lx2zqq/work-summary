@@ -14,6 +14,7 @@ import {
   requireApiSession,
 } from "@/lib/api-helpers";
 import { getStudentById, getStudentDetail } from "@/lib/db/queries";
+import { isMemoryActiveUnexpired } from "@/lib/memory";
 import { checkAiRateLimit } from "@/lib/rate-limit";
 import { parentScriptInputSchema } from "@/lib/schema";
 
@@ -66,12 +67,7 @@ export async function POST(request: Request, context: RouteParams) {
 
   const now = Date.now();
   const memories = detail.memories
-    .filter((memory) => {
-      if (memory.status !== "active") return false;
-      if (!memory.expiresAt) return true;
-      const expiresAt = new Date(memory.expiresAt).getTime();
-      return Number.isFinite(expiresAt) && expiresAt > now;
-    })
+    .filter((memory) => isMemoryActiveUnexpired(memory, now))
     .map(({ category, content, importance }) => ({
       category,
       content,

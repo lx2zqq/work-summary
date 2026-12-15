@@ -3,10 +3,7 @@
 import {
   ArrowUpRight,
   Brain,
-  ChevronDown,
-  ChevronUp,
   FileText,
-  MessageCircle,
   Pencil,
   RefreshCw,
   StickyNote,
@@ -17,23 +14,25 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
-import { Input, Textarea } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { avatarTone } from "@/lib/avatar-tone";
-import { copyText } from "@/lib/clipboard";
 import { formatDateCN } from "@/lib/date";
-import { buildDemoParentScript } from "@/lib/demo-parent-script";
-import { formatMemoryImportance } from "@/lib/memory";
+import {
+  formatMemoryImportance,
+  formatMemoryRemaining,
+  isMemoryActiveUnexpired,
+  normalizeMemoryText,
+} from "@/lib/memory";
+import type { ParentScriptCacheRef } from "@/lib/parent-script-cache";
 import { reviewSummary } from "@/lib/review-text";
 import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   RENEWAL_STATUSES,
   type Memory,
   type MemoryInput,
-  type ParentScriptScenario,
-  type ParentScriptTone,
   type RenewalStatus,
   type ReviewSnippet,
   type Student,
@@ -41,6 +40,7 @@ import {
   type StudentStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ParentScriptPanel } from "./parent-script-panel";
 
 const STATUS_TONE: Record<
   StudentStatus,
@@ -99,40 +99,6 @@ const EMPTY_REMINDER_FORM: ReminderFormState = {
   ttlDays: "7",
 };
 
-const SCENARIO_OPTIONS: Array<{
-  value: ParentScriptScenario;
-  label: string;
-}> = [
-  { value: "feedback", label: "学情反馈" },
-  { value: "renewal", label: "续费切入" },
-  { value: "referral", label: "转介绍" },
-];
-
-const TONE_OPTIONS: Array<{ value: ParentScriptTone; label: string }> = [
-  { value: "warm", label: "温和自然" },
-  { value: "concise", label: "简短直接" },
-];
-
-type ParentScriptState = {
-  studentId: string | null;
-  scenario: ParentScriptScenario;
-  tone: ParentScriptTone;
-  extraNote: string;
-  script: string;
-  error: string | null;
-  demoVariant: 0 | 1;
-};
-
-const EMPTY_PARENT_SCRIPT_STATE: ParentScriptState = {
-  studentId: null,
-  scenario: "feedback",
-  tone: "warm",
-  extraNote: "",
-  script: "",
-  error: null,
-  demoVariant: 0,
-};
-
 function StatsSkeleton() {
   return (
     <div
@@ -176,6 +142,8 @@ export function StudentDetail({
   detailCache,
   onSaveRenewal,
   onCreateReminder,
+  onMemoryAdded,
+  scriptCache,
 }: {
   student: Student | null;
   open: boolean;
@@ -191,6 +159,10 @@ export function StudentDetail({
   }) => Promise<Student>;
   /** 演示模式：用内存实现创建提醒，正式模式走 /api/memories */
   onCreateReminder?: (input: MemoryInput) => Promise<Memory>;
+  /** 详情里新增记忆后通知列表同步卡片上的记忆条数 */
+  onMemoryAdded?: (studentId: string) => void;
+  /** 家长沟通话术缓存，关闭抽屉或切换学生后保留已生成内容 */
+  scriptCache?: ParentScriptCacheRef;
 }) {
   // 只记录异步请求结果；缓存命中时直接读父组件的 detailCache，不重复拉取
   const [result, setResult] = useState<{
@@ -209,19 +181,12 @@ export function StudentDetail({
   const [reminderForm, setReminderForm] =
     useState<ReminderFormState>(EMPTY_REMINDER_FORM);
   const [savingReminder, setSavingReminder] = useState(false);
-  const [scriptState, setScriptState] =
-    useState<ParentScriptState>(EMPTY_PARENT_SCRIPT_STATE);
-  const [scriptOpen, setScriptOpen] = useState(false);
-  const [scriptLoading, setScriptLoading] = useState<
-    "new" | "regenerate" | null
-  >(null);
   const [, setDetailVersion] = useState(0);
-  const scriptAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
 
   const studentId = student?.id ?? null;
 
-  // 抽屉保持打开时切换学生，立即丢弃上一位学生的编辑态、草稿和生成状态
+  // 抽屉保持打开时切换学生，立即丢弃上一位学生的编辑态和草稿
   const [lastStudentId, setLastStudentId] = useState(studentId);
   if (studentId !== lastStudentId) {
     setLastStudentId(studentId);
@@ -229,9 +194,6 @@ export function StudentDetail({
     setRenewalDraft(EMPTY_RENEWAL_DRAFT);
     setReminderForm(EMPTY_REMINDER_FORM);
     setSavingReminder(false);
-    setScriptState(EMPTY_PARENT_SCRIPT_STATE);
-    setScriptOpen(false);
-    setScriptLoading(null);
   }
 
   useEffect(() => {
@@ -239,16 +201,8 @@ export function StudentDetail({
 
     return () => {
       mountedRef.current = false;
-      scriptAbortRef.current?.abort();
     };
   }, []);
-
-  // 切换学生或关闭抽屉时，取消还在进行的话术生成
-  useEffect(() => {
-    return () => {
-      scriptAbortRef.current?.abort();
-    };
-  }, [studentId, open]);
 
   useEffect(() => {
     if (demoMode || !open || !studentId) return;
@@ -298,15 +252,11 @@ export function StudentDetail({
   function handleOpenChange(next: boolean) {
     // 关闭时清掉本次请求结果和未保存的草稿，下次打开重新读取
     if (!next) {
-      scriptAbortRef.current?.abort();
       setResult(null);
       setRenewalEditingFor(null);
       setRenewalDraft(EMPTY_RENEWAL_DRAFT);
       setReminderForm(EMPTY_REMINDER_FORM);
       setSavingReminder(false);
-      setScriptState(EMPTY_PARENT_SCRIPT_STATE);
-      setScriptOpen(false);
-      setScriptLoading(null);
     }
     onOpenChange(next);
   }
@@ -397,10 +347,12 @@ export function StudentDetail({
     : null;
 
   const reminderOpen = reminderForm.studentId === student.id && reminderForm.open;
-  const hasScriptMaterials =
-    viewMemories.length > 0 ||
-    viewReviews.length > 0 ||
-    Boolean(scriptState.extraNote.trim());
+  const activeRenewalReminders = viewMemories.filter(
+    (memory) =>
+      memory.lifecycle === "ephemeral" &&
+      memory.category === "报名续费" &&
+      isMemoryActiveUnexpired(memory),
+  );
 
   function startReminder() {
     const plan = (activeStudent.renewalPlan ?? "").trim();
@@ -461,6 +413,19 @@ export function StudentDetail({
     const content = reminderForm.content.trim();
     if (!content) return;
 
+    const normalizedContent = normalizeMemoryText(content);
+    const duplicate = viewMemories.some(
+      (memory) =>
+        memory.lifecycle === "ephemeral" &&
+        isMemoryActiveUnexpired(memory) &&
+        normalizeMemoryText(memory.content) === normalizedContent,
+    );
+
+    if (duplicate) {
+      toast.info("已有相同提醒，无需重复添加");
+      return;
+    }
+
     const targetId = activeStudent.id;
     const input: MemoryInput = {
       scope: "student",
@@ -503,6 +468,7 @@ export function StudentDetail({
       if (!mountedRef.current) return;
 
       mergeMemoryIntoDetail(memory, targetId);
+      onMemoryAdded?.(targetId);
       setReminderForm(EMPTY_REMINDER_FORM);
       toast.success("已加入首页近期跟进");
     } catch (error) {
@@ -511,182 +477,6 @@ export function StudentDetail({
       }
     } finally {
       if (mountedRef.current) setSavingReminder(false);
-    }
-  }
-
-  function updateScriptState(
-    updater: (current: ParentScriptState) => ParentScriptState,
-  ) {
-    setScriptState((current) => {
-      const base =
-        current.studentId === activeStudent.id
-          ? current
-          : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: activeStudent.id };
-      return updater(base);
-    });
-  }
-
-  function handleScenarioChange(scenario: ParentScriptScenario) {
-    updateScriptState((current) => ({
-      ...current,
-      scenario,
-      script: "",
-      error: null,
-      demoVariant: 0,
-    }));
-  }
-
-  function handleToneChange(tone: ParentScriptTone) {
-    updateScriptState((current) => ({
-      ...current,
-      tone,
-      script: "",
-      error: null,
-      demoVariant: 0,
-    }));
-  }
-
-  async function handleGenerateScript(regenerate: boolean) {
-    if (scriptLoading !== null) return;
-
-    const target = activeStudent;
-    const baseState: ParentScriptState =
-      scriptState.studentId === target.id
-        ? scriptState
-        : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: target.id };
-    const extraNote = baseState.extraNote.trim();
-
-    if (
-      viewMemories.length === 0 &&
-      viewReviews.length === 0 &&
-      !extraNote
-    ) {
-      return;
-    }
-
-    const mode = regenerate ? "regenerate" : "new";
-    const previousScript = regenerate
-      ? Array.from(baseState.script.trim()).slice(0, 600).join("")
-      : "";
-    const nextVariant: 0 | 1 = regenerate
-      ? baseState.demoVariant === 0
-        ? 1
-        : 0
-      : 0;
-
-    scriptAbortRef.current?.abort();
-    const controller = new AbortController();
-    scriptAbortRef.current = controller;
-
-    setScriptLoading(mode);
-    setScriptState((current) => ({
-      ...(current.studentId === target.id
-        ? current
-        : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: target.id }),
-      studentId: target.id,
-      error: null,
-    }));
-
-    try {
-      let nextScript: string;
-
-      if (demoMode) {
-        nextScript = buildDemoParentScript(
-          {
-            studentName: target.name,
-            grade: target.grade,
-            subjects: target.subjects,
-            scenario: baseState.scenario,
-            tone: baseState.tone,
-            extraNote,
-          },
-          nextVariant,
-        );
-      } else {
-        const response = await fetch(
-          `/api/students/${target.id}/parent-script`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              scenario: baseState.scenario,
-              tone: baseState.tone,
-              extraNote: extraNote || undefined,
-              previousScript: previousScript || undefined,
-            }),
-            signal: controller.signal,
-          },
-        );
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          script?: string;
-        };
-
-        if (
-          !response.ok ||
-          typeof data.script !== "string" ||
-          !data.script.trim()
-        ) {
-          throw new Error(data.error || "生成失败，请稍后重试");
-        }
-
-        nextScript = data.script;
-      }
-
-      if (
-        controller.signal.aborted ||
-        scriptAbortRef.current !== controller
-      ) {
-        return;
-      }
-
-      setScriptState((current) =>
-        current.studentId === target.id
-          ? {
-              ...current,
-              script: nextScript,
-              demoVariant: nextVariant,
-              error: null,
-            }
-          : current,
-      );
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        (error instanceof DOMException && error.name === "AbortError")
-      ) {
-        return;
-      }
-      if (scriptAbortRef.current !== controller) return;
-
-      setScriptState((current) =>
-        current.studentId === target.id
-          ? {
-              ...current,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "生成失败，请稍后重试",
-            }
-          : current,
-      );
-    } finally {
-      if (scriptAbortRef.current === controller) {
-        scriptAbortRef.current = null;
-        setScriptLoading(null);
-      }
-    }
-  }
-
-  async function handleCopyScript() {
-    const text = scriptState.script;
-    if (!text.trim()) return;
-
-    const copied = await copyText(text);
-    if (copied) {
-      toast.success("已复制");
-    } else {
-      toast.error("复制失败，请手动复制");
     }
   }
 
@@ -890,6 +680,32 @@ export function StudentDetail({
                 </p>
               )}
 
+              {activeRenewalReminders.length > 0 ? (
+                <ul className="mt-2 space-y-1" aria-label="已有续费提醒">
+                  {activeRenewalReminders.map((memory) => {
+                    const remaining = formatMemoryRemaining(
+                      memory.expiresAt,
+                    );
+
+                    return (
+                      <li
+                        key={memory.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-line/60 bg-cream/40 px-2.5 py-1.5 text-[11px] text-ink"
+                      >
+                        <span className="min-w-0 truncate">
+                          {memory.content}
+                        </span>
+                        {remaining ? (
+                          <span className="shrink-0 text-ink-soft">
+                            {remaining}
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+
               {reminderOpen ? (
                 <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
                   <Textarea
@@ -951,132 +767,14 @@ export function StudentDetail({
           <DetailListSkeleton />
         ) : loadError ? null : (
           <>
-            <section className="mt-5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  家长沟通话术
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setScriptOpen((value) => !value)}
-                  aria-expanded={scriptOpen}
-                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
-                >
-                  {scriptOpen ? "收起" : "展开"}
-                  {scriptOpen ? (
-                    <ChevronUp className="h-3 w-3" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
-
-              {scriptOpen ? (
-                <div className="mt-2 space-y-2.5 rounded-xl border border-line/60 bg-cream/40 p-3">
-                  <Segmented<ParentScriptScenario>
-                    options={SCENARIO_OPTIONS}
-                    value={scriptState.scenario}
-                    onChange={handleScenarioChange}
-                    ariaLabel="话术场景"
-                    disabled={scriptLoading !== null}
-                    className="w-full [&>button]:flex-1 [&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
-                  />
-
-                  <Segmented<ParentScriptTone>
-                    options={TONE_OPTIONS}
-                    value={scriptState.tone}
-                    onChange={handleToneChange}
-                    ariaLabel="话术语气"
-                    disabled={scriptLoading !== null}
-                    className="[&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
-                  />
-
-                  <div className="space-y-1">
-                    <label
-                      htmlFor={`parent-script-note-${student.id}`}
-                      className="block text-[11px] text-ink-soft"
-                    >
-                      补充要点（选填）
-                    </label>
-                    <Input
-                      id={`parent-script-note-${student.id}`}
-                      value={scriptState.extraNote}
-                      onChange={(event) =>
-                        updateScriptState((current) => ({
-                          ...current,
-                          extraNote: event.target.value,
-                        }))
-                      }
-                      placeholder="如：下个月课时快完了、这周自习很认真"
-                      maxLength={100}
-                      className="h-9 text-xs"
-                      disabled={scriptLoading !== null}
-                    />
-                  </div>
-
-                  {!hasScriptMaterials ? (
-                    <p className="text-[11px] text-ink-soft">
-                      暂无近期记录，填一句补充要点即可生成
-                    </p>
-                  ) : null}
-
-                  <div className="flex justify-end">
-                    <Button
-                      size="sm"
-                      loading={scriptLoading === "new"}
-                      disabled={!hasScriptMaterials || scriptLoading !== null}
-                      onClick={() => void handleGenerateScript(false)}
-                    >
-                      生成话术
-                    </Button>
-                  </div>
-
-                  {scriptState.error ? (
-                    <p className="text-[11px] text-danger">
-                      {scriptState.error}
-                    </p>
-                  ) : null}
-
-                  {scriptState.script ? (
-                    <div className="space-y-2">
-                      <Textarea
-                        value={scriptState.script}
-                        onChange={(event) =>
-                          updateScriptState((current) => ({
-                            ...current,
-                            script: event.target.value,
-                          }))
-                        }
-                        rows={5}
-                        maxLength={600}
-                        className="bg-paper text-[13px]"
-                        aria-label="家长沟通话术"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={!scriptState.script.trim()}
-                          onClick={() => void handleCopyScript()}
-                        >
-                          复制
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          loading={scriptLoading === "regenerate"}
-                          disabled={scriptLoading !== null}
-                          onClick={() => void handleGenerateScript(true)}
-                        >
-                          换一版
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </section>
+            <ParentScriptPanel
+              key={student.id}
+              student={student}
+              memories={viewMemories}
+              reviews={viewReviews}
+              demoMode={demoMode}
+              cache={scriptCache}
+            />
 
             <section className="mt-5">
               <div className="flex items-center justify-between gap-2">

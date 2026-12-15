@@ -175,6 +175,30 @@ describe("POST /api/students/[id]/parent-script", () => {
     expect(generateParentScript).not.toHaveBeenCalled();
   });
 
+  it("活跃但已过期的记忆不算可用素材", async () => {
+    const student = await createTargetStudent();
+    await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: student.name,
+      category: "家长沟通",
+      content: "已过期的记忆。",
+      importance: 2,
+      lifecycle: "ephemeral",
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+
+    const response = await POST(
+      makeRequest(student.id, { scenario: "feedback" }),
+      params(student.id),
+    );
+
+    expect(response.status).toBe(400);
+    const data = (await response.json()) as { error: string };
+    expect(data.error).toBe("暂无近期记录，请先填一句补充要点");
+    expect(generateParentScript).not.toHaveBeenCalled();
+  });
+
   it("只有补充要点也能生成，且默认语气为温和自然", async () => {
     const student = await createTargetStudent();
 

@@ -70,6 +70,17 @@ export function isMemoryExtractionStale(input: {
   return updated > extracted;
 }
 
+/** 记忆是否仍可用：状态活跃且尚未过期 */
+export function isMemoryActiveUnexpired(
+  memory: Pick<Memory, "status" | "expiresAt">,
+  now = Date.now(),
+): boolean {
+  if (memory.status !== "active") return false;
+  if (!memory.expiresAt) return true;
+
+  return new Date(memory.expiresAt).getTime() > now;
+}
+
 /**
  * 阶段性记忆剩余天数；无过期时间或格式异常时返回空串。
  * 按上海时区的自然日计算，避免“3 天后到期”显示成“剩余 4 天”。
@@ -91,6 +102,20 @@ export function formatMemoryRemaining(
   return days === 0 ? "今天到期" : `剩余 ${days} 天`;
 }
 
+const FOLLOW_UP_URGENT_WINDOW_MS = 3 * DAY_MS;
+
+/** 手动添加的续费提醒或 3 天内到期的紧急提醒优先展示 */
+function isPriorityFollowUpMemory(memory: Memory, now: number): boolean {
+  if (memory.sourceDate === null && memory.category === "报名续费") {
+    return true;
+  }
+
+  if (!memory.expiresAt) return false;
+
+  const expiresAt = new Date(memory.expiresAt).getTime();
+  return Number.isFinite(expiresAt) && expiresAt - now <= FOLLOW_UP_URGENT_WINDOW_MS;
+}
+
 /**
  * 首页「近期跟进」的本地筛选口径，和 listUpcomingFollowUpMemories 保持一致。
  * 演示页没有数据库，用它从内存记忆里挑出同样的数据。
@@ -99,7 +124,7 @@ export function selectUpcomingFollowUpMemories(
   memories: Memory[],
   options: { limit?: number; now?: Date } = {},
 ): Memory[] {
-  const limit = Math.max(0, Math.trunc(options.limit ?? 6));
+  const limit = Math.max(0, Math.trunc(options.limit ?? 20));
   const now = (options.now ?? new Date()).getTime();
 
   return memories
@@ -115,11 +140,16 @@ export function selectUpcomingFollowUpMemories(
       const expiresAt = new Date(memory.expiresAt).getTime();
       return Number.isFinite(expiresAt) && expiresAt > now;
     })
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const priorityA = isPriorityFollowUpMemory(a, now) ? 0 : 1;
+      const priorityB = isPriorityFollowUpMemory(b, now) ? 0 : 1;
+
+      return (
+        priorityA - priorityB ||
         (a.expiresAt ?? "").localeCompare(b.expiresAt ?? "") ||
-        b.importance - a.importance,
-    )
+        b.importance - a.importance
+      );
+    })
     .slice(0, limit);
 }
 
@@ -137,11 +167,22 @@ export function formatFollowUpInputLine(
   return `跟进${memory.studentName?.trim() || "学生"}：${summary}`;
 }
 
-/** 追加到流水账；已有内容时另起一行，避免和上一句粘在一起 */
+/** 流水账里是否已经存在同一句跟进内容（按行 trim 后比对） */
+export function hasFollowUpInputLine(rawInput: string, line: string): boolean {
+  const target = line.trim();
+  if (!target) return false;
+
+  return rawInput
+    .split(/\r?\n/)
+    .some((existing) => existing.trim() === target);
+}
+
+/** 追加到流水账；已有内容时另起一行，已存在相同行时不重复追加 */
 export function appendFollowUpInputLine(
   rawInput: string,
   line: string,
 ): string {
+  if (hasFollowUpInputLine(rawInput, line)) return rawInput;
   if (!rawInput.trim()) return line;
 
   return `${rawInput}${rawInput.endsWith("\n") ? "" : "\n"}${line}`;

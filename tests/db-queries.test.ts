@@ -1015,4 +1015,37 @@ describe("listUpcomingFollowUpMemories", () => {
       soonLow.id,
     ]);
   });
+
+  it("手动添加的续费提醒和 3 天内到期提醒优先展示", async () => {
+    const now = Date.now();
+    const normal = await createMemory({
+      ...baseInput,
+      content: "五天后到期的普通提醒。",
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now + 5 * DAY_MS).toISOString(),
+    });
+    const manualRenewal = await createMemory({
+      ...baseInput,
+      scope: "student",
+      studentId: null,
+      studentName: "林小满",
+      category: "报名续费",
+      content: "手动添加的续费提醒。",
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now + 14 * DAY_MS).toISOString(),
+    });
+    const urgent = await createMemory({
+      ...baseInput,
+      content: "明天到期的紧急提醒。",
+      lifecycle: "ephemeral",
+      expiresAt: new Date(now + DAY_MS).toISOString(),
+    });
+
+    const result = await listUpcomingFollowUpMemories(20);
+    expect(result.map((item) => item.id)).toEqual([
+      urgent.id,
+      manualRenewal.id,
+      normal.id,
+    ]);
+  });
 });

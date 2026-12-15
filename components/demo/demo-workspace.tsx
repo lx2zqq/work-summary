@@ -25,6 +25,7 @@ import { clearFollowUpDraft } from "@/lib/followup-draft-store";
 import {
   appendFollowUpInputLine,
   formatFollowUpInputLine,
+  hasFollowUpInputLine,
   selectUpcomingFollowUpMemories,
 } from "@/lib/memory";
 import { getPageState } from "@/lib/page-state-store";
@@ -179,15 +180,19 @@ export function DemoWorkspace() {
   }));
 
   const followUpMemories = settings.enableMemory
-    ? selectUpcomingFollowUpMemories(memories, { limit: 6 })
+    ? selectUpcomingFollowUpMemories(memories, { limit: 20 })
     : [];
 
   function handleAddFollowUpToToday(memory: Memory) {
+    const line = formatFollowUpInputLine(memory);
+
+    if (hasFollowUpInputLine(rawInput, line)) {
+      toast("今天已经记入过了");
+      return;
+    }
+
     setWorkspace({
-      rawInput: appendFollowUpInputLine(
-        rawInput,
-        formatFollowUpInputLine(memory),
-      ),
+      rawInput: appendFollowUpInputLine(rawInput, line),
     });
     toast.success("已记入今天的流水账");
   }
@@ -261,6 +266,9 @@ export function DemoWorkspace() {
             <FollowUpRemindersCard
               memories={followUpMemories}
               onAddToToday={handleAddFollowUpToToday}
+              isAdded={(memory) =>
+                hasFollowUpInputLine(rawInput, formatFollowUpInputLine(memory))
+              }
               archiveMemory={(id) =>
                 memoryStore.setLifecycle(id, "archive")
               }

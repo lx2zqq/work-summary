@@ -34,6 +34,7 @@ import {
 import {
   appendFollowUpInputLine,
   formatFollowUpInputLine,
+  hasFollowUpInputLine,
   isMemoryExtractionStale,
 } from "@/lib/memory";
 import {
@@ -437,11 +438,16 @@ export function Workspace({
     (memory: Memory) => {
       const line = formatFollowUpInputLine(memory);
 
+      if (hasFollowUpInputLine(rawInput, line)) {
+        toast("今天已经记入过了");
+        return;
+      }
+
       setRawInput((current) => appendFollowUpInputLine(current, line));
       markDirty();
       toast.success("已记入今天的流水账");
     },
-    [markDirty],
+    [markDirty, rawInput],
   );
 
   const handleFollowUpArchived = useCallback((id: string) => {
@@ -1142,6 +1148,9 @@ export function Workspace({
             <FollowUpRemindersCard
               memories={followUpMemories}
               onAddToToday={handleAddFollowUpToToday}
+              isAdded={(memory) =>
+                hasFollowUpInputLine(rawInput, formatFollowUpInputLine(memory))
+              }
               onArchived={handleFollowUpArchived}
               addDisabled={loading}
               collapsed={followUpCollapsed}

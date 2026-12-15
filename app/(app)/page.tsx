@@ -36,7 +36,7 @@ export default async function HomePage({
       getSettings(),
       getReviewRowByDate(reviewDate),
       listStudents(),
-      listUpcomingFollowUpMemories(6),
+      listUpcomingFollowUpMemories(20),
       listPendingArchiveMemories(),
     ]);
 

@@ -113,4 +113,17 @@ describe("FollowUpRemindersCard 受控收起与展开", () => {
     expect(expanded).toContain("收起列表");
     expect(expanded).toContain(memories[5].content);
   });
+
+  it("已记入的提醒显示为已记入并禁用按钮", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpRemindersCard
+        {...baseProps}
+        collapsed={false}
+        addedIds={new Set([memories[0].id])}
+      />,
+    );
+
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>已记入<\/button>/);
+    expect(html).toContain("记入今天");
+  });
 });

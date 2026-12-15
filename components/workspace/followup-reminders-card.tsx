@@ -16,6 +16,10 @@ type Props = {
   memories: Memory[];
   /** 把一条跟进句追加到左侧流水账 */
   onAddToToday: (memory: Memory) => void;
+  /** 已记入今天流水账的提醒 ID，按钮显示为已记入并禁用 */
+  addedIds?: Set<string>;
+  /** 自定义判断某条提醒是否已记入，优先级高于 addedIds */
+  isAdded?: (memory: Memory) => boolean;
   /** 归档成功后同步父组件的本地列表 */
   onArchived?: (id: string) => void;
   /** 演示模式用内存实现替代真实接口 */
@@ -37,6 +41,8 @@ type Props = {
 export function FollowUpRemindersCard({
   memories,
   onAddToToday,
+  addedIds,
+  isAdded,
   onArchived,
   archiveMemory,
   addDisabled = false,
@@ -172,6 +178,9 @@ export function FollowUpRemindersCard({
             {shown.map((memory) => {
               const remaining = formatMemoryRemaining(memory.expiresAt);
               const urgent = remaining === "今天到期";
+              const added = isAdded
+                ? isAdded(memory)
+                : Boolean(addedIds?.has(memory.id));
 
               return (
                 <li
@@ -210,9 +219,9 @@ export function FollowUpRemindersCard({
                         variant="ghost"
                         size="sm"
                         onClick={() => onAddToToday(memory)}
-                        disabled={addDisabled}
+                        disabled={addDisabled || added}
                       >
-                        记入今天
+                        {added ? "已记入" : "记入今天"}
                       </Button>
                       <Button
                         variant="ghost"
