@@ -104,7 +104,7 @@ type WeeklyPageState = {
 const FIELD_BASE_CLASS =
   "border-line bg-paper text-ink placeholder:text-ink-soft/60";
 const FIELD_READONLY_CLASS =
-  "border-line bg-cream-deep text-ink-soft focus:border-line focus:ring-0";
+  "text-ink-soft focus:border-line focus:ring-0";
 
 function fieldClass(readOnly: boolean): string {
   return cn(FIELD_BASE_CLASS, readOnly && FIELD_READONLY_CLASS);
@@ -177,6 +177,25 @@ function isWeChatBrowser(): boolean {
     typeof navigator !== "undefined" &&
     /MicroMessenger/i.test(navigator.userAgent)
   );
+}
+
+function parseExportFilename(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+
+  const utf8Match = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (utf8Match) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // 解码失败时继续尝试普通 filename
+    }
+  }
+
+  const asciiMatch = /filename\s*=\s*"?([^";]+)"?/i.exec(header);
+  return asciiMatch?.[1]?.trim() || fallback;
 }
 
 /**
@@ -467,6 +486,8 @@ export function WeeklyReportWorkspace({
     if (!dirty) return;
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1012,30 +1033,65 @@ export function WeeklyReportWorkspace({
 
       // 从未保存过，或存在未保存修改时先保存，
       // 避免自动带入年级人数后直接导出命中 404（demo 保存到内存）
+      let autoSaved = false;
       if (!report || dirtyRef.current) {
+        autoSaved = true;
         const saved = await saveReport({ silent: true });
         if (!saved) return;
       }
 
-      if (isDemo) {
-        // 原生表单提交，避免微信内置浏览器不支持 blob: 下载
-        submitDemoExportForm(
-          JSON.stringify({ weekStart, weekEnd, content }),
-        );
-      } else {
-        // 真实 HTTP GET，依赖接口的 Content-Disposition 与 Cookie 鉴权
-        triggerHttpDownload(
-          `/api/weekly-reports/${weekStart}/export`,
-        );
-      }
-
       if (isWeChatBrowser()) {
+        if (isDemo) {
+          // 原生表单提交，避免微信内置浏览器不支持 blob: 下载
+          submitDemoExportForm(
+            JSON.stringify({ weekStart, weekEnd, content }),
+          );
+        } else {
+          // 真实 HTTP GET，依赖接口的 Content-Disposition 与 Cookie 鉴权
+          triggerHttpDownload(
+            `/api/weekly-reports/${weekStart}/export`,
+          );
+        }
+
         toast.info(
           "微信内若未自动保存文件，请点右上角『···』选择在浏览器中打开后导出",
         );
-      } else {
-        toast.success("已开始导出 Excel");
+        return;
       }
+
+      const response = isDemo
+        ? await fetch("/api/demo/weekly-export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ weekStart, weekEnd, content }),
+          })
+        : await fetch(`/api/weekly-reports/${weekStart}/export`);
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        toast.error(payload.error || "导出失败");
+        return;
+      }
+
+      const fallbackFilename = `周报_${weekStart}_${weekEnd}.xlsx`;
+      const filename = parseExportFilename(
+        response.headers.get("Content-Disposition"),
+        fallbackFilename,
+      );
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      toast.success(autoSaved ? "已自动保存并导出 Excel" : "已导出 Excel");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "导出失败");
     } finally {

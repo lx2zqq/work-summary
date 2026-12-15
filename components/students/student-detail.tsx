@@ -437,7 +437,7 @@ export function StudentDetail({
                 placeholder="记录是否计划续费、打算续什么课、切入点等"
                 rows={3}
                 maxLength={1000}
-                className="resize-none bg-paper"
+                className="bg-paper"
                 aria-label="续费计划"
               />
 

@@ -779,7 +779,6 @@ export function StudentManager({
                 placeholder="比如：基础较弱，重点盯错题"
                 rows={2}
                 maxLength={300}
-                className="resize-none"
               />
             </div>
 
@@ -794,7 +793,6 @@ export function StudentManager({
                 placeholder="记录是否计划续费、打算续什么课、切入点等"
                 rows={2}
                 maxLength={1000}
-                className="resize-none"
               />
             </div>
 

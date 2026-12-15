@@ -178,7 +178,7 @@ describe("buildWeeklyReportXlsx", () => {
       await load(await buildWeeklyReportXlsx(content, meta)),
     );
 
-    // 1250 个汉字约 27 行，按 94 个半角宽度估算后不应顶满 409pt
+    // 1250 个汉字约 25 行，按 100 个半角宽度估算后不应顶满 409pt
     expect(worksheet.getRow(3).height ?? 14).toBeLessThan(300);
   });
 
@@ -187,11 +187,25 @@ describe("buildWeeklyReportXlsx", () => {
       await load(await buildWeeklyReportXlsx(buildContent(), meta)),
     );
 
-    for (const address of ["C3", "C24", "C31", "C32"]) {
+    for (const address of ["C3", "C24", "C31", "C32", "C33", "C34"]) {
       expect(worksheet.getCell(address).alignment).toMatchObject({
         horizontal: "left",
         vertical: "top",
         wrapText: true,
+      });
+    }
+  });
+
+  it("左侧标题保持水平与垂直居中，不被正文共享样式污染", async () => {
+    const worksheet = getSheet(
+      await load(await buildWeeklyReportXlsx(buildContent(), meta)),
+    );
+
+    // ExcelJS 读取时会把 OOXML 的 vertical="center" 规范化为 "middle"
+    for (const address of ["A1", "A3", "A17", "A31", "A32", "A34"]) {
+      expect(worksheet.getCell(address).alignment).toMatchObject({
+        horizontal: "center",
+        vertical: "middle",
       });
     }
   });

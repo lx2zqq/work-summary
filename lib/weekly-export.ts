@@ -11,14 +11,17 @@ const TEMPLATE_PATH = path.join(
 
 /**
  * C:N 共 12 列，按默认列宽约 8.43~9 估算，
- * 每行约能容纳 96 个半角宽度；留少量余量避免文字被裁切。
- * 中文字符按 2 个宽度计，约每行 47 个汉字。
+ * 每行约能容纳 100 个半角宽度；留少量余量避免文字被裁切。
+ * 中文字符按 2 个宽度计，约每行 50 个汉字。
  */
-const CHARS_PER_LINE = 94;
-const LINE_HEIGHT = 16;
-const ROW_PADDING = 4;
+const CHARS_PER_LINE = 100;
+const LINE_HEIGHT = 14.8;
+const ROW_PADDING = 6;
 const DEFAULT_ROW_HEIGHT = 14;
 const MAX_ROW_HEIGHT = 409;
+
+const TITLE_CELLS = ["A1", "A3", "A17", "A31", "A32", "A34"];
+const TEXT_BLOCK_CELLS = ["C3", "C24", "C31", "C32", "C33", "C34"];
 
 type CellRange = {
   startCol: number;
@@ -164,12 +167,27 @@ export function fitRowHeight(
   if (targetLast < currentLast) lastRow.height = targetLast;
 }
 
+/**
+ * ExcelJS 读取模板后，共享同一 xf 索引的单元格会引用同一个 style 对象；
+ * 直接改 cell.alignment 会连带污染别的单元格，必须整体替换为新对象。
+ */
+function updateCellAlignment(
+  worksheet: ExcelJS.Worksheet,
+  address: string,
+  patch: Partial<ExcelJS.Alignment>,
+): void {
+  const cell = worksheet.getCell(address);
+  cell.style = {
+    ...cell.style,
+    alignment: { ...(cell.alignment ?? {}), ...patch },
+  };
+}
+
 function enableWrapText(
   worksheet: ExcelJS.Worksheet,
   address: string,
 ): void {
-  const cell = worksheet.getCell(address);
-  cell.alignment = { ...cell.alignment, wrapText: true };
+  updateCellAlignment(worksheet, address, { wrapText: true });
 }
 
 /** 大段多行文本统一左上对齐，避免垂直居中放大上下留白 */
@@ -177,13 +195,21 @@ function alignTextBlock(
   worksheet: ExcelJS.Worksheet,
   address: string,
 ): void {
-  const cell = worksheet.getCell(address);
-  cell.alignment = {
-    ...cell.alignment,
+  updateCellAlignment(worksheet, address, {
     horizontal: "left",
     vertical: "top",
     wrapText: true,
-  };
+  });
+}
+
+/** 左侧标题显式居中，避免与正文共享样式时被覆盖（ExcelJS 的垂直居中值为 middle，写入 xlsx 即 vertical="center"） */
+function centerTitleCells(worksheet: ExcelJS.Worksheet): void {
+  for (const address of TITLE_CELLS) {
+    updateCellAlignment(worksheet, address, {
+      horizontal: "center",
+      vertical: "middle",
+    });
+  }
 }
 
 /** 读取模板并写入周报，返回可以直接下载的 xlsx Buffer */
@@ -256,11 +282,13 @@ export async function buildWeeklyReportXlsx(
     fitRowHeight(worksheet, row, text, blockRows);
   }
 
-  // 模板里 C31/C32 自带水平居中，统一改成左上对齐；
+  // 模板里 C31/C32/C33/C34 自带水平居中，统一改成左上对齐；
   // C3/C24 也去掉垂直居中，避免合并区域上下留白被放大。
-  for (const address of ["C3", "C24", "C31", "C32"]) {
+  for (const address of TEXT_BLOCK_CELLS) {
     alignTextBlock(worksheet, address);
   }
+
+  centerTitleCells(worksheet);
 
   // 打印或转 PDF 时按单页宽缩放，避免右侧列横向溢出分页
   worksheet.pageSetup.fitToPage = true;

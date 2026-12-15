@@ -382,7 +382,7 @@ export function RawInputCard({
             }
           }}
           placeholder="记录今天的工作内容…"
-          className="notebook-lines min-h-[280px] flex-1 resize-y rounded-none border-0 bg-transparent px-0 py-0 text-[15px] leading-8 shadow-none focus:ring-0"
+          className="notebook-lines min-h-[280px] flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[15px] leading-8 shadow-none focus:ring-0"
           maxLength={RAW_INPUT_MAX_LENGTH}
         />
 
