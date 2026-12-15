@@ -3,27 +3,37 @@
 import {
   ArrowUpRight,
   Brain,
+  ChevronDown,
+  ChevronUp,
   FileText,
+  MessageCircle,
   Pencil,
   RefreshCw,
   StickyNote,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
-import { Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { avatarTone } from "@/lib/avatar-tone";
+import { copyText } from "@/lib/clipboard";
 import { formatDateCN } from "@/lib/date";
+import { buildDemoParentScript } from "@/lib/demo-parent-script";
 import { formatMemoryImportance } from "@/lib/memory";
 import { reviewSummary } from "@/lib/review-text";
+import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   RENEWAL_STATUSES,
   type Memory,
+  type MemoryInput,
+  type ParentScriptScenario,
+  type ParentScriptTone,
   type RenewalStatus,
   type ReviewSnippet,
   type Student,
@@ -65,6 +75,62 @@ const EMPTY_RENEWAL_DRAFT: RenewalDraftState = {
   studentId: null,
   status: "",
   plan: "",
+};
+
+type ReminderTtl = "3" | "7" | "14";
+
+const REMINDER_TTL_OPTIONS: Array<{ value: ReminderTtl; label: string }> = [
+  { value: "3", label: "3 天" },
+  { value: "7", label: "7 天" },
+  { value: "14", label: "14 天" },
+];
+
+type ReminderFormState = {
+  studentId: string | null;
+  open: boolean;
+  content: string;
+  ttlDays: ReminderTtl;
+};
+
+const EMPTY_REMINDER_FORM: ReminderFormState = {
+  studentId: null,
+  open: false,
+  content: "",
+  ttlDays: "7",
+};
+
+const SCENARIO_OPTIONS: Array<{
+  value: ParentScriptScenario;
+  label: string;
+}> = [
+  { value: "feedback", label: "学情反馈" },
+  { value: "renewal", label: "续费切入" },
+  { value: "referral", label: "转介绍" },
+];
+
+const TONE_OPTIONS: Array<{ value: ParentScriptTone; label: string }> = [
+  { value: "warm", label: "温和自然" },
+  { value: "concise", label: "简短直接" },
+];
+
+type ParentScriptState = {
+  studentId: string | null;
+  scenario: ParentScriptScenario;
+  tone: ParentScriptTone;
+  extraNote: string;
+  script: string;
+  error: string | null;
+  demoVariant: 0 | 1;
+};
+
+const EMPTY_PARENT_SCRIPT_STATE: ParentScriptState = {
+  studentId: null,
+  scenario: "feedback",
+  tone: "warm",
+  extraNote: "",
+  script: "",
+  error: null,
+  demoVariant: 0,
 };
 
 function StatsSkeleton() {
@@ -109,6 +175,7 @@ export function StudentDetail({
   demoMode = false,
   detailCache,
   onSaveRenewal,
+  onCreateReminder,
 }: {
   student: Student | null;
   open: boolean;
@@ -122,6 +189,8 @@ export function StudentDetail({
     renewalStatus: RenewalStatus | null;
     renewalPlan: string | null;
   }) => Promise<Student>;
+  /** 演示模式：用内存实现创建提醒，正式模式走 /api/memories */
+  onCreateReminder?: (input: MemoryInput) => Promise<Memory>;
 }) {
   // 只记录异步请求结果；缓存命中时直接读父组件的 detailCache，不重复拉取
   const [result, setResult] = useState<{
@@ -137,16 +206,49 @@ export function StudentDetail({
     null,
   );
   const [savingRenewal, setSavingRenewal] = useState(false);
+  const [reminderForm, setReminderForm] =
+    useState<ReminderFormState>(EMPTY_REMINDER_FORM);
+  const [savingReminder, setSavingReminder] = useState(false);
+  const [scriptState, setScriptState] =
+    useState<ParentScriptState>(EMPTY_PARENT_SCRIPT_STATE);
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const [scriptLoading, setScriptLoading] = useState<
+    "new" | "regenerate" | null
+  >(null);
+  const [, setDetailVersion] = useState(0);
+  const scriptAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   const studentId = student?.id ?? null;
 
-  // 抽屉保持打开时切换学生，立即丢弃上一位学生的编辑态和未保存草稿
+  // 抽屉保持打开时切换学生，立即丢弃上一位学生的编辑态、草稿和生成状态
   const [lastStudentId, setLastStudentId] = useState(studentId);
   if (studentId !== lastStudentId) {
     setLastStudentId(studentId);
     setRenewalEditingFor(null);
     setRenewalDraft(EMPTY_RENEWAL_DRAFT);
+    setReminderForm(EMPTY_REMINDER_FORM);
+    setSavingReminder(false);
+    setScriptState(EMPTY_PARENT_SCRIPT_STATE);
+    setScriptOpen(false);
+    setScriptLoading(null);
   }
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      scriptAbortRef.current?.abort();
+    };
+  }, []);
+
+  // 切换学生或关闭抽屉时，取消还在进行的话术生成
+  useEffect(() => {
+    return () => {
+      scriptAbortRef.current?.abort();
+    };
+  }, [studentId, open]);
 
   useEffect(() => {
     if (demoMode || !open || !studentId) return;
@@ -194,11 +296,17 @@ export function StudentDetail({
   }, [demoMode, open, studentId, reloadKey, detailCache]);
 
   function handleOpenChange(next: boolean) {
-    // 关闭时清掉本次请求结果和未保存的续费草稿，下次打开重新读取
+    // 关闭时清掉本次请求结果和未保存的草稿，下次打开重新读取
     if (!next) {
+      scriptAbortRef.current?.abort();
       setResult(null);
       setRenewalEditingFor(null);
       setRenewalDraft(EMPTY_RENEWAL_DRAFT);
+      setReminderForm(EMPTY_REMINDER_FORM);
+      setSavingReminder(false);
+      setScriptState(EMPTY_PARENT_SCRIPT_STATE);
+      setScriptOpen(false);
+      setScriptLoading(null);
     }
     onOpenChange(next);
   }
@@ -287,6 +395,300 @@ export function StudentDetail({
   const lastReviewShort = lastReview
     ? lastReview.slice(5).replace("-", "/")
     : null;
+
+  const reminderOpen = reminderForm.studentId === student.id && reminderForm.open;
+  const hasScriptMaterials =
+    viewMemories.length > 0 ||
+    viewReviews.length > 0 ||
+    Boolean(scriptState.extraNote.trim());
+
+  function startReminder() {
+    const plan = (activeStudent.renewalPlan ?? "").trim();
+    // 预填只截取前 60 字，避免把整段私人续费计划直接写进可共享的记忆
+    const content = Array.from(plan).slice(0, 60).join("");
+    setReminderForm({
+      studentId: activeStudent.id,
+      open: true,
+      content,
+      ttlDays: "7",
+    });
+  }
+
+  function cancelReminder() {
+    setReminderForm(EMPTY_REMINDER_FORM);
+  }
+
+  function mergeMemoryIntoDetail(memory: Memory, targetStudentId: string) {
+    const cache = detailCache?.current;
+    const cached = cache?.get(targetStudentId);
+
+    if (cache && cached) {
+      cache.set(targetStudentId, {
+        ...cached,
+        memories: [
+          memory,
+          ...cached.memories.filter((item) => item.id !== memory.id),
+        ],
+      });
+    }
+
+    setResult((current) => {
+      if (
+        !current ||
+        current.studentId !== targetStudentId ||
+        !current.data
+      ) {
+        return current;
+      }
+
+      return {
+        ...current,
+        data: {
+          ...current.data,
+          memories: [
+            memory,
+            ...current.data.memories.filter((item) => item.id !== memory.id),
+          ],
+        },
+      };
+    });
+    setDetailVersion((value) => value + 1);
+  }
+
+  async function handleAddReminder() {
+    if (savingReminder || reminderForm.studentId !== activeStudent.id) return;
+
+    const content = reminderForm.content.trim();
+    if (!content) return;
+
+    const targetId = activeStudent.id;
+    const input: MemoryInput = {
+      scope: "student",
+      studentId: targetId,
+      studentName: activeStudent.name,
+      category: "报名续费",
+      content,
+      importance: 2,
+      lifecycle: "ephemeral",
+      ttlDays: Number(reminderForm.ttlDays) as 3 | 7 | 14,
+    };
+
+    setSavingReminder(true);
+
+    try {
+      let memory: Memory;
+
+      if (demoMode) {
+        if (!onCreateReminder) throw new Error("暂不支持添加提醒");
+        memory = await onCreateReminder(input);
+      } else {
+        const response = await fetch("/api/memories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          memory?: Memory;
+        };
+
+        if (!response.ok || !data.memory) {
+          throw new Error(data.error || "添加提醒失败");
+        }
+
+        memory = data.memory;
+        invalidateRouterCache();
+      }
+
+      if (!mountedRef.current) return;
+
+      mergeMemoryIntoDetail(memory, targetId);
+      setReminderForm(EMPTY_REMINDER_FORM);
+      toast.success("已加入首页近期跟进");
+    } catch (error) {
+      if (mountedRef.current) {
+        toast.error(error instanceof Error ? error.message : "添加提醒失败");
+      }
+    } finally {
+      if (mountedRef.current) setSavingReminder(false);
+    }
+  }
+
+  function updateScriptState(
+    updater: (current: ParentScriptState) => ParentScriptState,
+  ) {
+    setScriptState((current) => {
+      const base =
+        current.studentId === activeStudent.id
+          ? current
+          : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: activeStudent.id };
+      return updater(base);
+    });
+  }
+
+  function handleScenarioChange(scenario: ParentScriptScenario) {
+    updateScriptState((current) => ({
+      ...current,
+      scenario,
+      script: "",
+      error: null,
+      demoVariant: 0,
+    }));
+  }
+
+  function handleToneChange(tone: ParentScriptTone) {
+    updateScriptState((current) => ({
+      ...current,
+      tone,
+      script: "",
+      error: null,
+      demoVariant: 0,
+    }));
+  }
+
+  async function handleGenerateScript(regenerate: boolean) {
+    if (scriptLoading !== null) return;
+
+    const target = activeStudent;
+    const baseState: ParentScriptState =
+      scriptState.studentId === target.id
+        ? scriptState
+        : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: target.id };
+    const extraNote = baseState.extraNote.trim();
+
+    if (
+      viewMemories.length === 0 &&
+      viewReviews.length === 0 &&
+      !extraNote
+    ) {
+      return;
+    }
+
+    const mode = regenerate ? "regenerate" : "new";
+    const previousScript = regenerate
+      ? Array.from(baseState.script.trim()).slice(0, 600).join("")
+      : "";
+    const nextVariant: 0 | 1 = regenerate
+      ? baseState.demoVariant === 0
+        ? 1
+        : 0
+      : 0;
+
+    scriptAbortRef.current?.abort();
+    const controller = new AbortController();
+    scriptAbortRef.current = controller;
+
+    setScriptLoading(mode);
+    setScriptState((current) => ({
+      ...(current.studentId === target.id
+        ? current
+        : { ...EMPTY_PARENT_SCRIPT_STATE, studentId: target.id }),
+      studentId: target.id,
+      error: null,
+    }));
+
+    try {
+      let nextScript: string;
+
+      if (demoMode) {
+        nextScript = buildDemoParentScript(
+          {
+            studentName: target.name,
+            grade: target.grade,
+            subjects: target.subjects,
+            scenario: baseState.scenario,
+            tone: baseState.tone,
+            extraNote,
+          },
+          nextVariant,
+        );
+      } else {
+        const response = await fetch(
+          `/api/students/${target.id}/parent-script`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              scenario: baseState.scenario,
+              tone: baseState.tone,
+              extraNote: extraNote || undefined,
+              previousScript: previousScript || undefined,
+            }),
+            signal: controller.signal,
+          },
+        );
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          script?: string;
+        };
+
+        if (
+          !response.ok ||
+          typeof data.script !== "string" ||
+          !data.script.trim()
+        ) {
+          throw new Error(data.error || "生成失败，请稍后重试");
+        }
+
+        nextScript = data.script;
+      }
+
+      if (
+        controller.signal.aborted ||
+        scriptAbortRef.current !== controller
+      ) {
+        return;
+      }
+
+      setScriptState((current) =>
+        current.studentId === target.id
+          ? {
+              ...current,
+              script: nextScript,
+              demoVariant: nextVariant,
+              error: null,
+            }
+          : current,
+      );
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof DOMException && error.name === "AbortError")
+      ) {
+        return;
+      }
+      if (scriptAbortRef.current !== controller) return;
+
+      setScriptState((current) =>
+        current.studentId === target.id
+          ? {
+              ...current,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "生成失败，请稍后重试",
+            }
+          : current,
+      );
+    } finally {
+      if (scriptAbortRef.current === controller) {
+        scriptAbortRef.current = null;
+        setScriptLoading(null);
+      }
+    }
+  }
+
+  async function handleCopyScript() {
+    const text = scriptState.script;
+    if (!text.trim()) return;
+
+    const copied = await copyText(text);
+    if (copied) {
+      toast.success("已复制");
+    } else {
+      toast.error("复制失败，请手动复制");
+    }
+  }
 
   return (
     <Drawer open={open} onOpenChange={handleOpenChange}>
@@ -393,15 +795,24 @@ export function StudentDetail({
               ) : null}
             </h3>
             {editingRenewal ? null : (
-              <button
-                type="button"
-                onClick={startEditingRenewal}
-                className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
-              >
-                {student.renewalStatus || student.renewalPlan
-                  ? "编辑"
-                  : "添加"}
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={startReminder}
+                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+                >
+                  设为提醒
+                </button>
+                <button
+                  type="button"
+                  onClick={startEditingRenewal}
+                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+                >
+                  {student.renewalStatus || student.renewalPlan
+                    ? "编辑"
+                    : "添加"}
+                </button>
+              </div>
             )}
           </div>
 
@@ -467,14 +878,72 @@ export function StudentDetail({
                 </div>
               </div>
             </div>
-          ) : student.renewalPlan ? (
-            <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
-              {student.renewalPlan}
-            </p>
           ) : (
-            <p className="mt-2 rounded-lg bg-cream-deep/40 px-3 py-2 text-xs text-ink-soft">
-              暂未填写续费计划
-            </p>
+            <>
+              {student.renewalPlan ? (
+                <p className="mt-2 whitespace-pre-wrap rounded-xl border border-line/60 bg-cream/40 p-3 text-xs leading-relaxed text-ink">
+                  {student.renewalPlan}
+                </p>
+              ) : (
+                <p className="mt-2 rounded-lg bg-cream-deep/40 px-3 py-2 text-xs text-ink-soft">
+                  暂未填写续费计划
+                </p>
+              )}
+
+              {reminderOpen ? (
+                <div className="mt-2 space-y-2 rounded-xl border border-line/60 bg-cream/40 p-3">
+                  <Textarea
+                    value={reminderForm.content}
+                    onChange={(event) =>
+                      setReminderForm((current) => ({
+                        ...current,
+                        studentId: student.id,
+                        content: event.target.value,
+                      }))
+                    }
+                    placeholder="提醒内容"
+                    rows={2}
+                    maxLength={60}
+                    className="bg-paper text-xs"
+                    aria-label="提醒内容"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Segmented<ReminderTtl>
+                      options={REMINDER_TTL_OPTIONS}
+                      value={reminderForm.ttlDays}
+                      onChange={(ttlDays) =>
+                        setReminderForm((current) => ({
+                          ...current,
+                          studentId: student.id,
+                          ttlDays,
+                        }))
+                      }
+                      ariaLabel="提醒有效期"
+                      className="[&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
+                    />
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={cancelReminder}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        size="sm"
+                        loading={savingReminder}
+                        disabled={!reminderForm.content.trim() || savingReminder}
+                        onClick={() => void handleAddReminder()}
+                      >
+                        添加提醒
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </>
           )}
         </section>
 
@@ -482,6 +951,133 @@ export function StudentDetail({
           <DetailListSkeleton />
         ) : loadError ? null : (
           <>
+            <section className="mt-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  家长沟通话术
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setScriptOpen((value) => !value)}
+                  aria-expanded={scriptOpen}
+                  className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand-deep hover:underline"
+                >
+                  {scriptOpen ? "收起" : "展开"}
+                  {scriptOpen ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+
+              {scriptOpen ? (
+                <div className="mt-2 space-y-2.5 rounded-xl border border-line/60 bg-cream/40 p-3">
+                  <Segmented<ParentScriptScenario>
+                    options={SCENARIO_OPTIONS}
+                    value={scriptState.scenario}
+                    onChange={handleScenarioChange}
+                    ariaLabel="话术场景"
+                    disabled={scriptLoading !== null}
+                    className="w-full [&>button]:flex-1 [&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
+                  />
+
+                  <Segmented<ParentScriptTone>
+                    options={TONE_OPTIONS}
+                    value={scriptState.tone}
+                    onChange={handleToneChange}
+                    ariaLabel="话术语气"
+                    disabled={scriptLoading !== null}
+                    className="[&>button]:px-2.5 [&>button]:py-1 [&>button]:text-xs"
+                  />
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={`parent-script-note-${student.id}`}
+                      className="block text-[11px] text-ink-soft"
+                    >
+                      补充要点（选填）
+                    </label>
+                    <Input
+                      id={`parent-script-note-${student.id}`}
+                      value={scriptState.extraNote}
+                      onChange={(event) =>
+                        updateScriptState((current) => ({
+                          ...current,
+                          extraNote: event.target.value,
+                        }))
+                      }
+                      placeholder="如：下个月课时快完了、这周自习很认真"
+                      maxLength={100}
+                      className="h-9 text-xs"
+                      disabled={scriptLoading !== null}
+                    />
+                  </div>
+
+                  {!hasScriptMaterials ? (
+                    <p className="text-[11px] text-ink-soft">
+                      暂无近期记录，填一句补充要点即可生成
+                    </p>
+                  ) : null}
+
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      loading={scriptLoading === "new"}
+                      disabled={!hasScriptMaterials || scriptLoading !== null}
+                      onClick={() => void handleGenerateScript(false)}
+                    >
+                      生成话术
+                    </Button>
+                  </div>
+
+                  {scriptState.error ? (
+                    <p className="text-[11px] text-danger">
+                      {scriptState.error}
+                    </p>
+                  ) : null}
+
+                  {scriptState.script ? (
+                    <div className="space-y-2">
+                      <Textarea
+                        value={scriptState.script}
+                        onChange={(event) =>
+                          updateScriptState((current) => ({
+                            ...current,
+                            script: event.target.value,
+                          }))
+                        }
+                        rows={5}
+                        maxLength={600}
+                        className="bg-paper text-[13px]"
+                        aria-label="家长沟通话术"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!scriptState.script.trim()}
+                          onClick={() => void handleCopyScript()}
+                        >
+                          复制
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          loading={scriptLoading === "regenerate"}
+                          disabled={scriptLoading !== null}
+                          onClick={() => void handleGenerateScript(true)}
+                        >
+                          换一版
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+
             <section className="mt-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">

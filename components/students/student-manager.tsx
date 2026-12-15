@@ -16,12 +16,13 @@ import {
   usePersistedPageState,
 } from "@/hooks/use-page-state";
 import { avatarTone } from "@/lib/avatar-tone";
-import { formatDateShort } from "@/lib/date";
+import { daysSinceDate, formatDateShort, todayISO } from "@/lib/date";
 import { getPageState } from "@/lib/page-state-store";
 import { invalidateRouterCache } from "@/lib/router-cache";
 import {
   RENEWAL_STATUSES,
   type Memory,
+  type MemoryInput,
   type RenewalStatus,
   type ReviewSnippet,
   type Student,
@@ -61,6 +62,32 @@ const RENEWAL_TONE: Record<
 
 type RenewalFilter = "all" | RenewalStatus | "unassessed";
 
+const RENEWAL_DISTRIBUTION: Array<{
+  filter: RenewalStatus | "unassessed";
+  label: string;
+}> = [
+  { filter: "有意向", label: "有意向" },
+  { filter: "观望", label: "观望" },
+  { filter: "暂不续费", label: "暂不续费" },
+  { filter: "已续费", label: "已续费" },
+  { filter: "unassessed", label: "未评估" },
+];
+
+function getFollowUpHint(
+  student: Student,
+  lastReviewDate: string | null,
+  today: string,
+): string | null {
+  if (student.status !== "在读") return null;
+  if (student.renewalStatus !== "有意向" && student.renewalStatus !== "观望") {
+    return null;
+  }
+  if (!lastReviewDate) return "尚未跟进";
+
+  const days = daysSinceDate(lastReviewDate, today);
+  return days >= 14 ? `${days} 天未跟进` : null;
+}
+
 type FormState = {
   name: string;
   grade: string;
@@ -99,6 +126,11 @@ export type StudentStore = {
   remove: (id: string) => Promise<void>;
 };
 
+/** 演示模式用内存实现创建提醒；生产不传，走 /api/memories */
+export type ReminderMemoryStore = {
+  save: (id: string | null, input: MemoryInput) => Promise<Memory>;
+};
+
 export function StudentManager({
   initialStudents,
   initialStats,
@@ -106,6 +138,8 @@ export function StudentManager({
   memories = [],
   reviews = [],
   demoMode = false,
+  memoryStore,
+  today,
 }: {
   initialStudents: Student[];
   /** 非演示模式下由服务端算好的卡片统计，不再随页面传全量记忆和复盘 */
@@ -114,8 +148,12 @@ export function StudentManager({
   memories?: Memory[];
   reviews?: ReviewSnippet[];
   demoMode?: boolean;
+  memoryStore?: ReminderMemoryStore;
+  /** 统一日期基准，避免服务端与浏览器时区不同造成水合不一致 */
+  today?: string;
 }) {
   const pageKey = demoMode ? "demo:students" : "students";
+  const baseToday = today ?? todayISO();
   // 只在挂载时读一次缓存，之后的状态变化由下面的 hook 写回
   const savedState = useMemo(
     () => getPageState<StudentPageState>(pageKey),
@@ -215,6 +253,24 @@ export function StudentManager({
       statusFilter !== "all" ||
       renewalFilter !== "all",
   );
+
+  const renewalCounts = useMemo(() => {
+    const counts: Record<RenewalStatus | "unassessed", number> = {
+      有意向: 0,
+      观望: 0,
+      暂不续费: 0,
+      已续费: 0,
+      unassessed: 0,
+    };
+
+    for (const student of students) {
+      if (statusFilter !== "all" && student.status !== statusFilter) continue;
+      const key = student.renewalStatus ?? "unassessed";
+      counts[key] += 1;
+    }
+
+    return counts;
+  }, [students, statusFilter]);
 
   function memoriesFor(student: Student): Memory[] {
     return memories.filter(
@@ -542,6 +598,49 @@ export function StudentManager({
         </p>
       ) : null}
 
+      {students.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="续费意向分布"
+        >
+          {RENEWAL_DISTRIBUTION.map((item) => {
+            const count = renewalCounts[item.filter];
+            const active = renewalFilter === item.filter;
+
+            return (
+              <button
+                key={item.filter}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  setRenewalFilter((current) =>
+                    current === item.filter ? "all" : item.filter,
+                  )
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                  active
+                    ? "border-brand/30 bg-brand-soft text-brand-deep"
+                    : "border-line/60 bg-paper text-ink-soft hover:border-brand/20 hover:text-ink",
+                  count === 0 && !active && "opacity-55",
+                )}
+              >
+                <span>{item.label}</span>
+                <span
+                  className={cn(
+                    "font-medium tabular-nums",
+                    active ? "text-brand-deep" : "text-ink",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       {students.length === 0 ? (
         <div className="paper-card border-dashed px-6 py-12 text-center">
           <HachiwareMascot className="mx-auto h-20 w-20" mood="sad" />
@@ -568,6 +667,11 @@ export function StudentManager({
                     reviewsFor(student)[0]?.reviewDate ?? null,
                 }
               : (initialStats?.[student.id] ?? EMPTY_STATS);
+            const followUpHint = getFollowUpHint(
+              student,
+              stats.lastReviewDate,
+              baseToday,
+            );
 
             return (
               <article
@@ -636,6 +740,11 @@ export function StudentManager({
                             : "暂无"}
                         </span>
                       </span>
+                      {followUpHint ? (
+                        <span className="rounded-md bg-butter-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-deep">
+                          {followUpHint}
+                        </span>
+                      ) : null}
                     </div>
 
                     {student.note ? (
@@ -837,6 +946,11 @@ export function StudentManager({
         demoMode={demoMode}
         detailCache={detailCacheRef}
         onSaveRenewal={handleSaveRenewal}
+        onCreateReminder={
+          demoMode && memoryStore
+            ? (input) => memoryStore.save(null, input)
+            : undefined
+        }
       />
     </div>
   );

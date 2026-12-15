@@ -3,6 +3,8 @@ import { addDaysISO, isValidISODate } from "./date";
 import {
   MAX_FOLLOW_UP_ROUNDS,
   MEMORY_CATEGORIES,
+  PARENT_SCRIPT_SCENARIOS,
+  PARENT_SCRIPT_TONES,
   RENEWAL_STATUSES,
 } from "./types";
 
@@ -145,6 +147,13 @@ export const studentInputSchema = z.object({
     .max(1000, "续费计划太长了")
     .nullish()
     .transform((value) => (value ? value : null)),
+});
+
+export const parentScriptInputSchema = z.object({
+  scenario: z.enum(PARENT_SCRIPT_SCENARIOS),
+  tone: z.enum(PARENT_SCRIPT_TONES).default("warm"),
+  extraNote: z.string().trim().max(100, "补充要点太长了").optional(),
+  previousScript: z.string().trim().max(600, "上一版话术太长了").optional(),
 });
 
 export const memoryScopeSchema = z.enum(["student", "general"]);
@@ -359,6 +368,7 @@ export type SaveReviewRequest = z.infer<typeof saveReviewSchema>;
 export type StudentInput = z.infer<typeof studentInputSchema>;
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export type MemoryInputPayload = z.infer<typeof memoryInputSchema>;
+export type ParentScriptInput = z.infer<typeof parentScriptInputSchema>;
 export type MemoryLifecycleAction = z.infer<
   typeof memoryLifecycleActionSchema
 >["action"];

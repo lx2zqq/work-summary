@@ -1,6 +1,7 @@
 import { PageHeading } from "@/components/page-heading";
 import { StudentManager } from "@/components/students/student-manager";
 import { requireSession } from "@/lib/auth";
+import { todayISO } from "@/lib/date";
 import { getStudentCardStats, listStudents } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,11 @@ export default async function StudentsPage() {
   return (
     <div className="space-y-4">
       <PageHeading title="学生名单" />
-      <StudentManager initialStudents={students} initialStats={stats} />
+      <StudentManager
+        initialStudents={students}
+        initialStats={stats}
+        today={todayISO()}
+      />
     </div>
   );
 }

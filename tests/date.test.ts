@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDaysISO,
+  daysSinceDate,
   formatDateCN,
   formatDateShort,
   isValidISODate,
@@ -54,5 +55,27 @@ describe("日期函数对非法输入安全降级", () => {
     expect(addDaysISO("2026-11-26", -1)).toBe("2026-11-25");
     expect(addDaysISO("2024-02-28", 1)).toBe("2024-02-29");
     expect(addDaysISO("2026-12-31", 1)).toBe("2027-01-01");
+  });
+});
+
+describe("daysSinceDate", () => {
+  it("13 天与 14 天边界", () => {
+    expect(daysSinceDate("2026-12-01", "2026-12-14")).toBe(13);
+    expect(daysSinceDate("2026-12-01", "2026-12-15")).toBe(14);
+  });
+
+  it("跨月、跨年和闰年都按日历天数计算", () => {
+    expect(daysSinceDate("2026-11-30", "2026-12-01")).toBe(1);
+    expect(daysSinceDate("2026-12-31", "2027-01-01")).toBe(1);
+    expect(daysSinceDate("2025-12-20", "2026-01-05")).toBe(16);
+    expect(daysSinceDate("2024-02-28", "2024-03-01")).toBe(2);
+    expect(daysSinceDate("2026-11-20", "2026-11-10")).toBe(-10);
+  });
+
+  it("空值或非法日期返回 0", () => {
+    expect(daysSinceDate("", "2026-12-15")).toBe(0);
+    expect(daysSinceDate("   ", "2026-12-15")).toBe(0);
+    expect(daysSinceDate("2026-02-30", "2026-12-15")).toBe(0);
+    expect(daysSinceDate("not-a-date", "2026-12-15")).toBe(0);
   });
 });

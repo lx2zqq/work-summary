@@ -230,6 +230,16 @@ export async function listStudents(): Promise<Student[]> {
   return rows.map(mapStudent);
 }
 
+export async function getStudentById(id: string): Promise<Student | null> {
+  const [row] = await getDb()
+    .select()
+    .from(students)
+    .where(eq(students.id, id))
+    .limit(1);
+
+  return row ? mapStudent(row) : null;
+}
+
 export async function createStudent(input: StudentInput): Promise<Student> {
   const [row] = await getDb()
     .insert(students)

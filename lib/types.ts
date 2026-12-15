@@ -31,6 +31,20 @@ export const RENEWAL_STATUSES = [
 
 export type RenewalStatus = (typeof RENEWAL_STATUSES)[number];
 
+/** 家长沟通话术场景：学情反馈 / 续费切入 / 转介绍 */
+export const PARENT_SCRIPT_SCENARIOS = [
+  "feedback",
+  "renewal",
+  "referral",
+] as const;
+
+export type ParentScriptScenario = (typeof PARENT_SCRIPT_SCENARIOS)[number];
+
+/** 家长沟通话术语气：温和自然 / 简短直接 */
+export const PARENT_SCRIPT_TONES = ["warm", "concise"] as const;
+
+export type ParentScriptTone = (typeof PARENT_SCRIPT_TONES)[number];
+
 export type FollowUpQuestion = {
   id: string;
   text: string;

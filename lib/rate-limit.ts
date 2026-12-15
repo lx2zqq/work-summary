@@ -130,6 +130,7 @@ export type AiRateLimitScope =
   | "transcribe"
   | "memoryExtract"
   | "phrasePreview"
+  | "parentScript"
   | "weeklyGenerate"
   | "demoWeeklyExport";
 
@@ -148,6 +149,10 @@ const aiLimiters: Record<AiRateLimitScope, RateLimiter> = {
     maxAttempts: 15,
   }),
   phrasePreview: createRateLimiter({
+    windowMs: AI_WINDOW_MS,
+    maxAttempts: 20,
+  }),
+  parentScript: createRateLimiter({
     windowMs: AI_WINDOW_MS,
     maxAttempts: 20,
   }),

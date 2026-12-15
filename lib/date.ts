@@ -37,6 +37,30 @@ export function isValidISODate(value: string): boolean {
   );
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 按 UTC 零点解析 YYYY-MM-DD，避免本地时区与夏令时影响日历天数差 */
+function isoDateToUtcMs(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 100) date.setUTCFullYear(year);
+  return date.getTime();
+}
+
+/**
+ * dateStr 距离 todayStr 过去了多少个日历天。
+ * 只按 YYYY-MM-DD 做日期差，不依赖客户端时区；空值或非法日期返回 0。
+ */
+export function daysSinceDate(dateStr: string, todayStr?: string): number {
+  if (!isValidISODate(dateStr)) return 0;
+
+  const base = todayStr && isValidISODate(todayStr) ? todayStr : todayISO();
+  const from = isoDateToUtcMs(dateStr);
+  const to = isoDateToUtcMs(base);
+
+  return Math.round((to - from) / DAY_MS);
+}
+
 /** 2026-11-13 -> 2026年11月13日；非法输入原样返回 */
 export function formatDateCN(iso: string): string {
   if (!isValidISODate(iso)) return iso;
