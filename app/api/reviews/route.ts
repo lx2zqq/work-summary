@@ -4,6 +4,7 @@ import { firstIssue, requireApiSession } from "@/lib/api-helpers";
 import { parsePositiveInt } from "@/lib/query-params";
 import { isValidISODate } from "@/lib/date";
 import {
+  deleteReviewByDate,
   getReviewByDate,
   getSettings,
   listReviews,
@@ -83,8 +84,19 @@ export async function POST(request: Request) {
   }
 
   try {
-    const settings = await getSettings();
     const draft = normalizeDraft(input.draft);
+
+    // 已有记录被清空成纯流水账时直接删除，避免历史页出现空壳行
+    if (
+      !input.rawInput.trim() &&
+      !hasDraftContent(draft) &&
+      input.conversation.length === 0
+    ) {
+      await deleteReviewByDate(input.date);
+      return NextResponse.json({ review: null, deleted: true });
+    }
+
+    const settings = await getSettings();
     // 还在追问阶段或没有正文时，不生成最终文本，避免历史里出现半成品
     const finalText =
       draft.questions.length === 0 && hasDraftContent(draft)

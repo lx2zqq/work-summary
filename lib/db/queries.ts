@@ -555,6 +555,15 @@ export async function deleteReview(id: string): Promise<boolean> {
   return Boolean(row);
 }
 
+export async function deleteReviewByDate(date: string): Promise<boolean> {
+  const [row] = await getDb()
+    .delete(reviews)
+    .where(eq(reviews.reviewDate, date))
+    .returning({ id: reviews.id });
+
+  return Boolean(row);
+}
+
 export async function listReviews(
   limit = 50,
   beforeDate?: string,

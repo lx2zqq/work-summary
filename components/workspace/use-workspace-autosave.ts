@@ -70,7 +70,6 @@ export function useWorkspaceAutosave({
   const [archived, setArchived] = useState(initialArchived);
 
   const savedAtRef = useRef<string | null>(initialSavedAtRef);
-  const latestSavedAtRef = useRef<string | null>(initialSavedAt);
   const dateRef = useRef(date);
   const latestPayloadRef = useRef<SavePayload | null>(null);
   const dirtyRef = useRef(false);
@@ -91,10 +90,6 @@ export function useWorkspaceAutosave({
     dateRef.current = date;
   }, [date]);
 
-  useEffect(() => {
-    latestSavedAtRef.current = savedAt;
-  }, [savedAt]);
-
   const markDirty = useCallback(() => {
     editRevisionRef.current += 1;
     setDirty(true);
@@ -113,7 +108,7 @@ export function useWorkspaceAutosave({
         shouldSkipEmptyReviewSave({
           rawInput: payload.rawInput,
           draft: payload.draft,
-          savedAt: savedAtRef.current ?? latestSavedAtRef.current,
+          savedAt: savedAtRef.current,
         })
       ) {
         if (mountedRef.current && editRevisionRef.current === revision) {
@@ -140,7 +135,8 @@ export function useWorkspaceAutosave({
         });
         const data = (await response.json().catch(() => ({}))) as {
           error?: string;
-          review?: { updatedAt?: string };
+          review?: { updatedAt?: string } | null;
+          deleted?: boolean;
         };
 
         if (!response.ok) {
@@ -150,13 +146,18 @@ export function useWorkspaceAutosave({
         // 自动暂存已经落库，让历史等路由的客户端缓存失效
         invalidateRouterCache();
 
-        const nextSavedAt =
-          data.review?.updatedAt ?? new Date().toISOString();
-        savedAtRef.current = nextSavedAt;
-        latestSavedAtRef.current = nextSavedAt;
+        if (data.deleted === true) {
+          // 服务端已删除全空记录，当前日期回到“从未保存”状态
+          savedAtRef.current = null;
+          if (mountedRef.current) setSavedAt(null);
+        } else {
+          const nextSavedAt =
+            data.review?.updatedAt ?? new Date().toISOString();
+          savedAtRef.current = nextSavedAt;
+          if (mountedRef.current) setSavedAt(nextSavedAt);
+        }
 
         if (!mountedRef.current) return true;
-        setSavedAt(nextSavedAt);
 
         // 请求期间用户可能又改了内容，或已经切到别的日期，
         // 只有版本和日期都没变化才能标记为已保存
@@ -241,7 +242,7 @@ export function useWorkspaceAutosave({
       shouldSkipEmptyReviewSave({
         rawInput: payload.rawInput,
         draft: payload.draft,
-        savedAt: savedAtRef.current ?? latestSavedAtRef.current,
+        savedAt: savedAtRef.current,
       })
     ) {
       return;

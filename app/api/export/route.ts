@@ -3,6 +3,7 @@ import { requireApiSession } from "@/lib/api-helpers";
 import { todayISO } from "@/lib/date";
 import {
   MAX_EXPORT_MEMORIES,
+  MAX_EXPORT_REVIEWS,
   countMemories,
   countWeeklyReports,
   getReviewStats,
@@ -29,8 +30,9 @@ export async function GET(request: Request) {
   const format = rawFormat === "md" ? "md" : "json";
 
   try {
+    // 先取 settings 再并发其余查询，避免 listReviewsForExport 内部再查一次 settings
+    const settings = await getSettings();
     const [
-      settings,
       students,
       memories,
       totalMemories,
@@ -39,12 +41,11 @@ export async function GET(request: Request) {
       weeklyReports,
       totalWeeklyReports,
     ] = await Promise.all([
-      getSettings(),
       listStudents(),
       listMemories(MAX_EXPORT_MEMORIES),
       countMemories(),
       getReviewStats(),
-      listReviewsForExport(),
+      listReviewsForExport(MAX_EXPORT_REVIEWS, settings),
       listWeeklyReportsForExport(),
       countWeeklyReports(),
     ]);

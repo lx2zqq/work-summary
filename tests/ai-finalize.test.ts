@@ -135,6 +135,38 @@ describe("finalizeDraft 安全检查", () => {
     expect(result.notes).toEqual([]);
   });
 
+  it("回答包含“无法确认补课时间”时不会被误判为否定该栏目", () => {
+    const current = normalizeDraft({
+      sections: {
+        xueqing: ["林小满：完成作业。"],
+        jiaoxiao: ["林小满妈妈（微信）：沟通作业。"],
+      },
+    });
+    const incoming = normalizeDraft({
+      sections: {
+        jiaoxiao: ["林小满妈妈（微信）：沟通作业。"],
+      },
+    });
+
+    const result = finalizeDraft(
+      incoming,
+      buildContext({
+        currentDraft: current,
+        answers: [
+          {
+            question: "今天学情方面还有补充吗？",
+            answer: "无法确认补课时间，但请假属实",
+            target: "xueqing",
+          },
+        ],
+      }),
+    );
+
+    expect(result.sections.xueqing).toEqual([]);
+    expect(result.notes).toHaveLength(1);
+    expect(result.notes[0]).toContain("学情跟进");
+  });
+
   it("未在问答中否定的旧栏目被清空时，不回填正文，仅最多加 1 条提醒", () => {
     const current = normalizeDraft({
       sections: {
