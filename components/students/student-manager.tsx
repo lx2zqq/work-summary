@@ -535,7 +535,7 @@ export function StudentManager({
             value={query}
             onValueChange={setQuery}
             placeholder="搜索姓名、年级、备注、续费…"
-            className="min-w-0 flex-1 sm:w-48 sm:flex-none"
+            className="w-full sm:w-48 sm:flex-none"
           />
 
           <Select

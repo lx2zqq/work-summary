@@ -22,7 +22,11 @@ import {
 import { trackClientEvent } from "@/lib/analytics/client";
 import { copyText } from "@/lib/clipboard";
 import { isValidISODate, relativeDateLabel, todayISO } from "@/lib/date";
-import { normalizeDraft } from "@/lib/draft";
+import {
+  computeInputSignature,
+  isDraftInputStale,
+  normalizeDraft,
+} from "@/lib/draft";
 import { clearFollowUpDraft } from "@/lib/followup-draft-store";
 import {
   getGenerationJob,
@@ -396,6 +400,10 @@ export function Workspace({
   const finalText = useMemo(
     () => renderReview(draft, date, initialSettings),
     [draft, date, initialSettings],
+  );
+  const inputStale = useMemo(
+    () => isDraftInputStale(draft, rawInput),
+    [draft, rawInput],
   );
 
   const {
@@ -909,7 +917,7 @@ export function Workspace({
       setLoadingKind("date");
       setLoadingMessage("正在切换日期…");
 
-      if (dirty && hasSomething) {
+      if (dirty && (hasSomething || savedAt !== null)) {
         const saved = await saveNow({ silent: true });
         if (!saved) {
           setLoadingKind(null);
@@ -972,6 +980,7 @@ export function Workspace({
       date,
       loading,
       dirty,
+      savedAt,
       rawInput,
       draft,
       saveNow,
@@ -1027,7 +1036,12 @@ export function Workspace({
 
   const handleEditorSave = useCallback(
     (nextDraft: ReviewDraft) => {
-      setDraft(nextDraft);
+      const verifiedDraft: ReviewDraft = {
+        ...nextDraft,
+        sourceInputSignature: computeInputSignature(rawInput),
+        isFallback: false,
+      };
+      setDraft(verifiedDraft);
       markDirty();
       toast.success("内容已更新");
 
@@ -1035,7 +1049,7 @@ export function Workspace({
         {
           date,
           rawInput,
-          draft: nextDraft,
+          draft: verifiedDraft,
           style,
           conversation,
           round,
@@ -1207,6 +1221,8 @@ export function Workspace({
                 extractingMemory={extractingMemory}
                 isToday={date === todayISO()}
                 sampleText={sampleText}
+                isFallback={draft.isFallback === true}
+                inputStale={inputStale}
                 onCopy={handleCopy}
                 onEdit={() => setEditorOpen(true)}
                 onExtractMemory={handleExtractMemory}

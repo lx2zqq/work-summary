@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeInputSignature,
   fallbackDraft,
+  isDraftInputStale,
   mergeFollowUpDraft,
   normalizeDraft,
 } from "@/lib/draft";
@@ -102,6 +104,19 @@ describe("normalizeDraft", () => {
     expect(draft.questions[0].section).toBe("richang");
     expect(draft.questions[1].section).toBeUndefined();
   });
+
+  it("保留 sourceInputSignature 与 isFallback，缺省时不污染旧结构", () => {
+    const withMeta = normalizeDraft({
+      sourceInputSignature: "  abc-123  ",
+      isFallback: true,
+    });
+    expect(withMeta.sourceInputSignature).toBe("abc-123");
+    expect(withMeta.isFallback).toBe(true);
+
+    const legacy = normalizeDraft({});
+    expect("sourceInputSignature" in legacy).toBe(false);
+    expect("isFallback" in legacy).toBe(false);
+  });
 });
 
 describe("mergeFollowUpDraft", () => {
@@ -159,5 +174,51 @@ describe("fallbackDraft", () => {
     const draft = fallbackDraft("长".repeat(900));
 
     expect(draft.sections.xueqing[0]).toHaveLength(600);
+  });
+
+  it("传入 12 条记录不被截断为 8 条，且上限为 30 条并标记兜底", () => {
+    const lines12 = Array.from({ length: 12 }, (_, i) => `第${i + 1}条记录`);
+    const draft12 = fallbackDraft(lines12.join("\n"));
+
+    expect(draft12.sections.xueqing).toHaveLength(12);
+    expect(draft12.sections.xueqing[11]).toBe("第12条记录");
+    expect(draft12.isFallback).toBe(true);
+    expect(draft12.sourceInputSignature).toBe(
+      computeInputSignature(lines12.join("\n")),
+    );
+
+    const lines35 = Array.from({ length: 35 }, (_, i) => `第${i + 1}条记录`);
+    const draft35 = fallbackDraft(lines35.join("\n"));
+    expect(draft35.sections.xueqing).toHaveLength(30);
+  });
+});
+
+describe("computeInputSignature & isDraftInputStale", () => {
+  it("签名对首尾空白不敏感且对内容变化敏感", () => {
+    expect(computeInputSignature("今天林小满交作业")).toBe(
+      computeInputSignature("  今天林小满交作业 \n"),
+    );
+    expect(computeInputSignature("今天林小满交作业")).not.toBe(
+      computeInputSignature("今天林小满交作业，还讲了错题"),
+    );
+  });
+
+  it("历史草稿无签名或无正文时不误报过期，有签名且流水账变化时判为过期", () => {
+    const historical = normalizeDraft({
+      sections: { xueqing: ["林小满：交作业。"] },
+    });
+    expect(isDraftInputStale(historical, "任意新流水账")).toBe(false);
+
+    const empty = normalizeDraft({
+      sourceInputSignature: computeInputSignature("旧内容"),
+    });
+    expect(isDraftInputStale(empty, "新内容")).toBe(false);
+
+    const fresh = normalizeDraft({
+      sections: { xueqing: ["林小满：交作业。"] },
+      sourceInputSignature: computeInputSignature("今天林小满交作业"),
+    });
+    expect(isDraftInputStale(fresh, "  今天林小满交作业 ")).toBe(false);
+    expect(isDraftInputStale(fresh, "今天林小满交作业，没有续费")).toBe(true);
   });
 });

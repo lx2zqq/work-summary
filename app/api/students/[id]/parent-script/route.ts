@@ -13,7 +13,11 @@ import {
   rateLimitExceeded,
   requireApiSession,
 } from "@/lib/api-helpers";
-import { getStudentById, getStudentDetail } from "@/lib/db/queries";
+import {
+  getSettings,
+  getStudentById,
+  getStudentDetail,
+} from "@/lib/db/queries";
 import { isMemoryActiveUnexpired } from "@/lib/memory";
 import { checkAiRateLimit } from "@/lib/rate-limit";
 import { parentScriptInputSchema } from "@/lib/schema";
@@ -46,33 +50,37 @@ export async function POST(request: Request, context: RouteParams) {
   let loaded: {
     student: Awaited<ReturnType<typeof getStudentById>>;
     detail: Awaited<ReturnType<typeof getStudentDetail>>;
+    settings: Awaited<ReturnType<typeof getSettings>>;
   };
 
   try {
-    const [student, detail] = await Promise.all([
+    const [student, detail, settings] = await Promise.all([
       getStudentById(id),
       getStudentDetail(id),
+      getSettings(),
     ]);
-    loaded = { student, detail };
+    loaded = { student, detail, settings };
   } catch (error) {
     console.error("[students:parent-script:db]", error);
     return jsonError("读取学生信息失败，请稍后重试", 500);
   }
 
-  const { student, detail } = loaded;
+  const { student, detail, settings } = loaded;
 
   if (!student || !detail) {
     return jsonError("没有找到这个学生", 404);
   }
 
   const now = Date.now();
-  const memories = detail.memories
-    .filter((memory) => isMemoryActiveUnexpired(memory, now))
-    .map(({ category, content, importance }) => ({
-      category,
-      content,
-      importance,
-    }));
+  const memories = settings.enableMemory
+    ? detail.memories
+        .filter((memory) => isMemoryActiveUnexpired(memory, now))
+        .map(({ category, content, importance }) => ({
+          category,
+          content,
+          importance,
+        }))
+    : [];
   const reviewExcerpts = extractStudentReviewExcerpts(
     student.name,
     detail.reviews,

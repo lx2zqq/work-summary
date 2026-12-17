@@ -90,6 +90,7 @@ export function SettingsForm({
     try {
       if (store) {
         setSettings(await store.update(patch));
+        if ("enableMemory" in patch) clearParentScriptCache();
         toast.success("已保存（仅当前演示生效）");
         return;
       }
@@ -109,6 +110,7 @@ export function SettingsForm({
       }
 
       invalidateRouterCache();
+      if ("enableMemory" in patch) clearParentScriptCache();
       if (data.settings) setSettings(data.settings);
       toast.success("设置已保存");
     } catch (error) {

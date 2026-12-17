@@ -63,6 +63,10 @@ export type ReviewDraft = {
   sections: Record<SectionKey, string[]>;
   /** 旧版固定话术，仅用于兼容历史复盘；新生成不再写入 */
   dailyPhrase?: string;
+  /** 生成或人工核对正文时对应的流水账指纹，用于判断草稿是否过期 */
+  sourceInputSignature?: string;
+  /** 标记是否由兜底规则生成，而非 AI 正式整理 */
+  isFallback?: boolean;
   questions: FollowUpQuestion[];
   notes: string[];
 };
@@ -70,6 +74,7 @@ export type ReviewDraft = {
 export type QAPair = {
   question: string;
   answer: string;
+  target?: SectionKey | "general";
 };
 
 export type Student = {

@@ -477,10 +477,13 @@ export function mapReviewRow(
 
 /** 导出单次最多返回的复盘篇数，超出时接口会带 X-Export-Truncated 提示 */
 export const MAX_EXPORT_REVIEWS = 2000;
+/** 导出单次最多返回的周报份数 */
+export const MAX_EXPORT_WEEKLY_REPORTS = 500;
 
 /** 数据备份用：完整复盘记录，包含 rawInput / draft / conversation */
 export async function listReviewsForExport(
   limit = MAX_EXPORT_REVIEWS,
+  preloadedSettings?: AppSettings,
 ): Promise<ReviewRecord[]> {
   const safeLimit = Math.min(
     Math.max(1, Math.trunc(limit)),
@@ -493,9 +496,34 @@ export async function listReviewsForExport(
     .orderBy(desc(reviews.reviewDate))
     .limit(safeLimit);
 
-  const settings = await getSettings();
+  const settings = preloadedSettings ?? (await getSettings());
 
   return rows.map((row) => mapReview(row, settings));
+}
+
+export async function listWeeklyReportsForExport(
+  limit = MAX_EXPORT_WEEKLY_REPORTS,
+): Promise<WeeklyReport[]> {
+  const safeLimit = Math.min(
+    Math.max(1, Math.trunc(limit)),
+    MAX_EXPORT_WEEKLY_REPORTS,
+  );
+
+  const rows = await getDb()
+    .select()
+    .from(weeklyReports)
+    .orderBy(desc(weeklyReports.weekStart))
+    .limit(safeLimit);
+
+  return rows.map(mapWeeklyReport);
+}
+
+export async function countWeeklyReports(): Promise<number> {
+  const [row] = await getDb()
+    .select({ total: count() })
+    .from(weeklyReports);
+
+  return Number(row?.total ?? 0);
 }
 
 /** 历史页头部统计：总篇数和本月有复盘的天数（单次条件聚合） */
@@ -743,6 +771,12 @@ export async function saveReview(input: {
 
 /** 单次记忆列表的硬上限，避免一次把整库拉进内存 */
 export const MAX_MEMORY_PAGE = 1000;
+export const MAX_EXPORT_MEMORIES = MAX_MEMORY_PAGE;
+
+export async function countMemories(): Promise<number> {
+  const [row] = await getDb().select({ total: count() }).from(memories);
+  return Number(row?.total ?? 0);
+}
 
 export async function listMemories(limit = 300): Promise<Memory[]> {
   const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), MAX_MEMORY_PAGE);

@@ -2,12 +2,15 @@ import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/api-helpers";
 import { todayISO } from "@/lib/date";
 import {
-  MAX_EXPORT_REVIEWS,
+  MAX_EXPORT_MEMORIES,
+  countMemories,
+  countWeeklyReports,
   getReviewStats,
   getSettings,
   listMemories,
   listReviewsForExport,
   listStudents,
+  listWeeklyReportsForExport,
 } from "@/lib/db/queries";
 import { buildBackupMarkdown } from "@/lib/export";
 
@@ -26,16 +29,41 @@ export async function GET(request: Request) {
   const format = rawFormat === "md" ? "md" : "json";
 
   try {
-    const [settings, students, memories, stats, reviews] = await Promise.all([
+    const [
+      settings,
+      students,
+      memories,
+      totalMemories,
+      stats,
+      reviews,
+      weeklyReports,
+      totalWeeklyReports,
+    ] = await Promise.all([
       getSettings(),
       listStudents(),
-      listMemories(1000),
+      listMemories(MAX_EXPORT_MEMORIES),
+      countMemories(),
       getReviewStats(),
       listReviewsForExport(),
+      listWeeklyReportsForExport(),
+      countWeeklyReports(),
     ]);
 
-    // 复盘总数超过单次导出上限时，明确告知调用方数据被截断
-    const truncated = stats.total > MAX_EXPORT_REVIEWS;
+    const counts = {
+      students: { total: students.length, exported: students.length },
+      memories: { total: totalMemories, exported: memories.length },
+      reviews: { total: stats.total, exported: reviews.length },
+      weeklyReports: {
+        total: totalWeeklyReports,
+        exported: weeklyReports.length,
+      },
+    };
+
+    // 任一数据集超过单次导出上限时，明确告知调用方数据被截断
+    const truncated =
+      counts.memories.total > counts.memories.exported ||
+      counts.reviews.total > counts.reviews.exported ||
+      counts.weeklyReports.total > counts.weeklyReports.exported;
     const truncationHeaders: Record<string, string> = truncated
       ? { "X-Export-Truncated": "true" }
       : {};
@@ -49,6 +77,9 @@ export async function GET(request: Request) {
         students,
         memories,
         reviews,
+        weeklyReports,
+        counts,
+        truncated,
       });
 
       return new Response(body, {
@@ -62,7 +93,17 @@ export async function GET(request: Request) {
     }
 
     const body = JSON.stringify(
-      { exportedAt, settings, students, memories, reviews },
+      {
+        version: 1,
+        exportedAt,
+        truncated,
+        counts,
+        settings,
+        students,
+        memories,
+        reviews,
+        weeklyReports,
+      },
       null,
       2,
     );

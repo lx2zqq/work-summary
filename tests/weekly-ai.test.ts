@@ -7,7 +7,9 @@ import {
   parseWeeklyReportResponse,
   type WeeklyGenerationInput,
 } from "@/lib/ai/weekly";
-import { emptyDraft } from "@/lib/types";
+import { pickDailyPhrases } from "@/lib/daily-phrase";
+import { renderReview } from "@/lib/template";
+import { DEFAULT_SETTINGS, emptyDraft } from "@/lib/types";
 
 function completion(content: string, finishReason = "stop") {
   return {
@@ -240,13 +242,49 @@ describe("formatReview", () => {
     };
   }
 
-  it("有最终稿时只拼接最终稿，不重复草稿和流水账", () => {
-    const text = formatReview(reviewWithDraft());
+  it("有结构化草稿时去除每日固定话术与 legacy dailyPhrase，也不重复流水账", () => {
+    const draft = emptyDraft();
+    draft.sections.xueqing = ["林小满：完成今日数学作业。"];
+    draft.sections.richang = ["下次讲完错题顺手记下订正检查时间。"];
+    draft.dailyPhrase =
+      "这是旧版遗留固定话术，长度足够长但周报素材不应保留它。";
+
+    const withPhrases = renderReview(draft, "2026-11-24", {
+      ...DEFAULT_SETTINGS,
+      showFixedPhrase: true,
+    });
+    const fixedPhrases = pickDailyPhrases("2026-11-24", draft, 3);
+
+    const text = formatReview({
+      reviewDate: "2026-11-24",
+      finalText: withPhrases,
+      draft,
+      rawInput: "原始流水账内容",
+    });
 
     expect(text).toContain("【2026-11-24】");
-    expect(text).toContain("最终稿：\n最终稿内容");
+    expect(text).toContain("最终稿：\n");
+    expect(text).toContain("林小满：完成今日数学作业。");
+    expect(text).toContain("下次讲完错题顺手记下订正检查时间。");
+    expect(text).not.toContain("这是旧版遗留固定话术");
+    for (const phrase of fixedPhrases) {
+      expect(text).not.toContain(phrase);
+    }
     expect(text).not.toContain("栏目草稿");
-    expect(text).not.toContain("栏目草稿内容");
+    expect(text).not.toContain("原始流水账");
+  });
+
+  it("纯手写且无结构化草稿时直接保留最终稿，不重复草稿和流水账", () => {
+    const text = formatReview({
+      reviewDate: "2026-11-24",
+      finalText: "手写最终稿内容",
+      draft: emptyDraft(),
+      rawInput: "原始流水账内容",
+    });
+
+    expect(text).toContain("【2026-11-24】");
+    expect(text).toContain("最终稿：\n手写最终稿内容");
+    expect(text).not.toContain("栏目草稿");
     expect(text).not.toContain("原始流水账");
   });
 

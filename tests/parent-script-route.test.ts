@@ -42,6 +42,7 @@ import {
   createMemory,
   createStudent,
   saveReview,
+  updateSettings,
 } from "@/lib/db/queries";
 import { emptyDraft } from "@/lib/types";
 
@@ -68,6 +69,7 @@ beforeEach(async () => {
   await db.delete(schema.reviews);
   await db.delete(schema.memories);
   await db.delete(schema.students);
+  await db.delete(schema.settings);
   vi.mocked(generateParentScript).mockReset();
   vi.mocked(generateParentScript).mockResolvedValue({
     script: "家长您好，孩子最近状态不错。",
@@ -421,5 +423,55 @@ describe("POST /api/students/[id]/parent-script", () => {
     expect(response.status).toBe(499);
     const data = (await response.json()) as { error: string };
     expect(data.error).toBe("生成已取消");
+  });
+
+  it("关闭长期记忆开关时不传记忆但保留复盘片段和基础信息，重新开启后恢复", async () => {
+    const student = await createTargetStudent();
+    await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: student.name,
+      category: "家长沟通",
+      content: "长期记忆里的敏感沟通偏好。",
+      importance: 2,
+    });
+    await saveReview({
+      date: "2026-12-10",
+      rawInput: "测试",
+      draft: emptyDraft(),
+      finalText: "1️⃣林小满：完成数学作业，错题已订正。",
+      style: "concise",
+      conversation: [],
+      round: 0,
+    });
+
+    await updateSettings({ enableMemory: false });
+
+    const offResponse = await POST(
+      makeRequest(student.id, {
+        scenario: "feedback",
+        extraNote: "今天课堂很专注",
+      }),
+      params(student.id),
+    );
+    expect(offResponse.status).toBe(200);
+
+    const [offInput] = vi.mocked(generateParentScript).mock.calls[0];
+    expect(offInput.memories).toEqual([]);
+    expect(offInput.reviewExcerpts).toHaveLength(1);
+    expect(offInput.student.name).toBe("林小满");
+    expect(offInput.extraNote).toBe("今天课堂很专注");
+    expect(JSON.stringify(offInput)).not.toContain("长期记忆里的敏感沟通偏好");
+
+    await updateSettings({ enableMemory: true });
+
+    const onResponse = await POST(
+      makeRequest(student.id, { scenario: "feedback" }),
+      params(student.id),
+    );
+    expect(onResponse.status).toBe(200);
+    const [onInput] = vi.mocked(generateParentScript).mock.calls[1];
+    expect(onInput.memories).toHaveLength(1);
+    expect(onInput.memories[0].content).toBe("长期记忆里的敏感沟通偏好。");
   });
 });

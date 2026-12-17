@@ -26,6 +26,7 @@ import {
   saveReview,
 } from "@/lib/db/queries";
 import {
+  computeInputSignature,
   countDraftChars,
   countDraftItems,
   fallbackDraft,
@@ -38,7 +39,7 @@ import {
   type GenerateRequest,
 } from "@/lib/schema";
 import { renderReview } from "@/lib/template";
-import { hasDraftContent } from "@/lib/types";
+import { emptyDraft, hasDraftContent } from "@/lib/types";
 
 export const maxDuration = 60;
 
@@ -235,12 +236,38 @@ export async function POST(request: Request) {
         loadFallbackContext,
       });
 
+    const currentNormalized = input.currentDraft
+      ? normalizeDraft(input.currentDraft)
+      : undefined;
+
+    const enrichedDraft =
+      input.mode === "final"
+        ? {
+            ...draft,
+            sourceInputSignature: computeInputSignature(input.rawInput),
+            isFallback: false,
+          }
+        : input.mode === "restyle"
+          ? {
+              ...draft,
+              ...(currentNormalized?.sourceInputSignature
+                ? { sourceInputSignature: currentNormalized.sourceInputSignature }
+                : {}),
+              ...(typeof currentNormalized?.isFallback === "boolean"
+                ? { isFallback: currentNormalized.isFallback }
+                : {}),
+            }
+          : draft;
+
     // 追问轮次只产出问题，落库时要保留前端已有的正文；
     // 其余模式直接使用模型生成的完整草稿。
     const savedDraft =
       input.mode === "questions"
-        ? mergeFollowUpDraft(normalizeDraft(input.currentDraft), draft)
-        : draft;
+        ? mergeFollowUpDraft(
+            currentNormalized ?? emptyDraft(),
+            enrichedDraft,
+          )
+        : enrichedDraft;
     const finalText =
       savedDraft.questions.length === 0 && hasDraftContent(savedDraft)
         ? renderReview(savedDraft, input.date, context.settings)
@@ -284,7 +311,11 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ draft, memories, savedAt });
+    return NextResponse.json({
+      draft: enrichedDraft,
+      memories,
+      savedAt,
+    });
   } catch (error) {
     console.error("[generate:ai]", error);
 

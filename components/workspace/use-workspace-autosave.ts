@@ -31,6 +31,17 @@ type Params = {
   activeJobIdRef: RefObject<string | null>;
 };
 
+/** 仅当无内容且数据库从未保存过该日期记录时，跳过自动保存 */
+export function shouldSkipEmptyReviewSave(input: {
+  rawInput: string;
+  draft: ReviewDraft;
+  savedAt: string | null;
+}): boolean {
+  const isEmpty = !input.rawInput.trim() && !hasDraftContent(input.draft);
+  if (!isEmpty) return false;
+  return input.savedAt === null;
+}
+
 /**
  * 工作台保存层：串行队列 + 1.6 秒防抖暂存 + 页面卸载补存。
  * 保存状态统一在这里维护，生成逻辑通过 setter 同步任务结果。
@@ -59,6 +70,7 @@ export function useWorkspaceAutosave({
   const [archived, setArchived] = useState(initialArchived);
 
   const savedAtRef = useRef<string | null>(initialSavedAtRef);
+  const latestSavedAtRef = useRef<string | null>(initialSavedAt);
   const dateRef = useRef(date);
   const latestPayloadRef = useRef<SavePayload | null>(null);
   const dirtyRef = useRef(false);
@@ -79,6 +91,10 @@ export function useWorkspaceAutosave({
     dateRef.current = date;
   }, [date]);
 
+  useEffect(() => {
+    latestSavedAtRef.current = savedAt;
+  }, [savedAt]);
+
   const markDirty = useCallback(() => {
     editRevisionRef.current += 1;
     setDirty(true);
@@ -91,9 +107,15 @@ export function useWorkspaceAutosave({
       options: { silent?: boolean },
       revision: number,
     ): Promise<boolean> => {
-      // 清空内容属于有效编辑：不发请求，但要把 dirty 复位，
-      // 否则自动保存会一直触发、状态永远停在“未保存”。
-      if (!payload.rawInput.trim() && !hasDraftContent(payload.draft)) {
+      // 该日期从未存过且内容全空时，不发请求，把 dirty 复位即可；
+      // 若数据库已有记录，清空后仍需落库，避免刷新后旧流水账复活。
+      if (
+        shouldSkipEmptyReviewSave({
+          rawInput: payload.rawInput,
+          draft: payload.draft,
+          savedAt: savedAtRef.current ?? latestSavedAtRef.current,
+        })
+      ) {
         if (mountedRef.current && editRevisionRef.current === revision) {
           setDirty(false);
           setSaveFailed(false);
@@ -131,6 +153,7 @@ export function useWorkspaceAutosave({
         const nextSavedAt =
           data.review?.updatedAt ?? new Date().toISOString();
         savedAtRef.current = nextSavedAt;
+        latestSavedAtRef.current = nextSavedAt;
 
         if (!mountedRef.current) return true;
         setSavedAt(nextSavedAt);
@@ -214,7 +237,15 @@ export function useWorkspaceAutosave({
 
     const payload = latestPayloadRef.current;
     if (!payload) return;
-    if (!payload.rawInput.trim() && !hasDraftContent(payload.draft)) return;
+    if (
+      shouldSkipEmptyReviewSave({
+        rawInput: payload.rawInput,
+        draft: payload.draft,
+        savedAt: savedAtRef.current ?? latestSavedAtRef.current,
+      })
+    ) {
+      return;
+    }
 
     // 有生成任务在跑时，结果和保存交给生成流程
     const job = getGenerationJob();
@@ -270,7 +301,7 @@ export function useWorkspaceAutosave({
 
   useEffect(() => {
     if (!dirty || loading || hydratedDate !== date) return;
-    if (!rawInput.trim() && !hasDraftContent(draft)) return;
+    if (shouldSkipEmptyReviewSave({ rawInput, draft, savedAt })) return;
 
     if (saveTimer.current) clearTimeout(saveTimer.current);
 
@@ -281,7 +312,7 @@ export function useWorkspaceAutosave({
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
-  }, [dirty, loading, hydratedDate, date, rawInput, draft, saveNow]);
+  }, [dirty, loading, hydratedDate, date, rawInput, draft, savedAt, saveNow]);
 
   return {
     saving,

@@ -102,7 +102,40 @@ describe("finalizeDraft 安全检查", () => {
     ).toThrow("调整详略结果不完整");
   });
 
-  it("最终稿漏栏目时用当前草稿补齐", () => {
+  it("旧稿有续费记录，用户改口无续费后不会回填旧稿", () => {
+    const current = normalizeDraft({
+      sections: {
+        xueqing: ["林小满：完成作业。"],
+        yeji: ["林小满：完成续费 1 单。"],
+      },
+    });
+    const incoming = normalizeDraft({
+      sections: {
+        xueqing: ["林小满：完成今日作业。"],
+        yeji: [],
+      },
+    });
+
+    const result = finalizeDraft(
+      incoming,
+      buildContext({
+        currentDraft: current,
+        answers: [
+          {
+            question: "今天有试听或续费吗？",
+            answer: "没有",
+            target: "yeji",
+          },
+        ],
+      }),
+    );
+
+    expect(result.sections.xueqing).toEqual(["林小满：完成今日作业。"]);
+    expect(result.sections.yeji).toEqual([]);
+    expect(result.notes).toEqual([]);
+  });
+
+  it("未在问答中否定的旧栏目被清空时，不回填正文，仅最多加 1 条提醒", () => {
     const current = normalizeDraft({
       sections: {
         xueqing: ["林小满：完成作业。"],
@@ -111,6 +144,7 @@ describe("finalizeDraft 安全检查", () => {
     });
     const incoming = normalizeDraft({
       sections: { xueqing: ["林小满：完成今日作业。"] },
+      notes: ["已有提示 1", "已有提示 2"],
     });
 
     const result = finalizeDraft(
@@ -118,9 +152,40 @@ describe("finalizeDraft 安全检查", () => {
       buildContext({ currentDraft: current }),
     );
 
-    expect(result.sections.xueqing).toEqual(["林小满：完成今日作业。"]);
-    expect(result.sections.jiaoxiao).toEqual([
-      "林小满妈妈（微信）：沟通作业。",
-    ]);
+    expect(result.sections.jiaoxiao).toEqual([]);
+    expect(result.notes).toHaveLength(3);
+    expect(result.notes[2]).toContain("家校沟通");
+
+    const cappedIncoming = normalizeDraft({
+      sections: { xueqing: ["林小满：完成今日作业。"] },
+      notes: ["提示1", "提示2", "提示3"],
+    });
+    const capped = finalizeDraft(
+      cappedIncoming,
+      buildContext({ currentDraft: current }),
+    );
+    expect(capped.sections.jiaoxiao).toEqual([]);
+    expect(capped.notes).toHaveLength(3);
+  });
+
+  it("两位学生撤销其中一位时，只保留剩余有效记录", () => {
+    const current = normalizeDraft({
+      sections: {
+        yeji: ["林小满：完成续费。", "陈一鸣：预约周六试听。"],
+      },
+    });
+    const incoming = normalizeDraft({
+      sections: {
+        yeji: ["林小满：完成续费。"],
+      },
+    });
+
+    const result = finalizeDraft(
+      incoming,
+      buildContext({ currentDraft: current }),
+    );
+
+    expect(result.sections.yeji).toEqual(["林小满：完成续费。"]);
+    expect(result.notes).toEqual([]);
   });
 });

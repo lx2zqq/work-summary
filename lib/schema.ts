@@ -38,14 +38,16 @@ export const studentStatusSchema = z.enum([
 
 const sectionItemsSchema = z.array(z.string().max(600)).max(30).optional();
 
+const qaTargetSchema = z
+  .union([sectionKeySchema, z.literal("general")])
+  .optional();
+
 const questionSchema = z.object({
   id: z.string().max(40).optional(),
   text: z.string().min(1).max(200),
   options: z.array(z.string().max(30)).max(6).optional(),
   multiple: z.boolean().optional(),
-  target: z
-    .union([sectionKeySchema, z.literal("general")])
-    .optional(),
+  target: qaTargetSchema,
   // 仅日常复盘追问会带 "richang"，旧草稿没有该字段
   section: z.string().trim().max(20).optional(),
   reason: z.string().max(200).optional(),
@@ -64,6 +66,8 @@ export const draftSchema = z.object({
     })
     .optional(),
   dailyPhrase: z.string().trim().max(300).optional(),
+  sourceInputSignature: z.string().trim().max(64).optional(),
+  isFallback: z.boolean().optional(),
   questions: z.array(questionSchema).max(8).optional(),
   notes: z.array(z.string().max(300)).max(8).optional(),
 });
@@ -81,6 +85,7 @@ export const generateRequestSchema = z.object({
       z.object({
         question: z.string().trim().min(1).max(300),
         answer: z.string().trim().min(1).max(600),
+        target: qaTargetSchema,
       }),
     )
     .max(MAX_QA_HISTORY, QA_HISTORY_TOO_LONG)
@@ -106,6 +111,7 @@ export const saveReviewSchema = z.object({
       z.object({
         question: z.string().max(300),
         answer: z.string().max(600),
+        target: qaTargetSchema,
       }),
     )
     .max(MAX_QA_HISTORY, QA_HISTORY_TOO_LONG)

@@ -151,6 +151,7 @@ export function QuestionsCard({
 
         return {
           question: question.text,
+          target: question.target,
           // 跳过标记只允许出现在日常复盘追问上，其他追问绝不带出
           answer: buildAnswer({
             ...state,

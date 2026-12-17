@@ -13,6 +13,7 @@ import {
 } from "@/lib/api-helpers";
 import { getWeekRange } from "@/lib/date";
 import {
+  getSettings,
   listActiveMemories,
   listActiveStudents,
   listWeeklySourceReviews,
@@ -50,7 +51,10 @@ export async function POST(request: Request) {
   const sourceEndDate = parsed.data.sourceEndDate ?? week.weekEnd;
 
   try {
-    const reviews = await listWeeklySourceReviews(sourceStartDate, sourceEndDate);
+    const [reviews, settings] = await Promise.all([
+      listWeeklySourceReviews(sourceStartDate, sourceEndDate),
+      getSettings(),
+    ]);
 
     if (reviews.length === 0) {
       return jsonError(
@@ -60,7 +64,7 @@ export async function POST(request: Request) {
     }
 
     const [memories, students] = await Promise.all([
-      listActiveMemories(),
+      settings.enableMemory ? listActiveMemories() : Promise.resolve([]),
       listActiveStudents(),
     ]);
     const computedActiveStudentsByGrade =
@@ -76,6 +80,7 @@ export async function POST(request: Request) {
       reviews,
       memories,
       activeStudentsByGrade: computedActiveStudentsByGrade,
+      settings,
     });
 
     const report = await saveWeeklyReport({

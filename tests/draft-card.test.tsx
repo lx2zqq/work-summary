@@ -70,3 +70,33 @@ describe("DraftCard 记忆提取状态", () => {
     expect(html).not.toContain("待重新提取");
   });
 });
+
+describe("DraftCard 预览状态徽章", () => {
+  it("无正文时显示待生成", () => {
+    const html = render({ hasContent: false });
+
+    expect(html).toContain("待生成");
+    expect(html).not.toContain("可发送");
+  });
+
+  it("兜底草稿优先显示临时草稿", () => {
+    const html = render({ isFallback: true, inputStale: true });
+
+    expect(html).toContain("临时草稿");
+    expect(html).not.toContain("可发送");
+    expect(html).not.toContain("流水账有更新");
+  });
+
+  it("流水账更新且非兜底时显示流水账有更新", () => {
+    const html = render({ isFallback: false, inputStale: true });
+
+    expect(html).toContain("流水账有更新");
+    expect(html).not.toContain("可发送");
+  });
+
+  it("正常有正文且同步时显示可发送", () => {
+    const html = render({ isFallback: false, inputStale: false });
+
+    expect(html).toContain("可发送");
+  });
+});

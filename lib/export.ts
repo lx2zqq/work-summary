@@ -1,5 +1,18 @@
 import { formatDateCN } from "./date";
-import type { Memory, ReviewRecord, Student } from "./types";
+import type { Memory, ReviewRecord, Student, WeeklyReport } from "./types";
+import { formatWeeklyReportPlainText } from "./weekly-report";
+
+export type BackupCountEntry = {
+  total: number;
+  exported: number;
+};
+
+export type BackupCounts = {
+  students: BackupCountEntry;
+  memories: BackupCountEntry;
+  reviews: BackupCountEntry;
+  weeklyReports: BackupCountEntry;
+};
 
 /** 记忆内容压成一行，避免换行破坏列表结构 */
 function normalizeInline(text: string): string {
@@ -18,17 +31,55 @@ function studentStatusLabel(status: Student["status"] | null | undefined) {
   return status || "未知";
 }
 
+function formatCountEntry(entry: BackupCountEntry): string {
+  return entry.total > entry.exported
+    ? `${entry.exported}/${entry.total}`
+    : String(entry.exported);
+}
+
 /** 设置页「导出 Markdown」用的人类可读备份 */
 export function buildBackupMarkdown(input: {
   exportedAt: string;
   students: Student[];
   memories: Memory[];
   reviews: ReviewRecord[];
+  weeklyReports?: WeeklyReport[];
+  counts?: BackupCounts;
+  truncated?: boolean;
 }): string {
+  const weeklyReports = [...(input.weeklyReports ?? [])].sort((a, b) =>
+    b.weekStart.localeCompare(a.weekStart),
+  );
+  const counts: BackupCounts = input.counts ?? {
+    students: {
+      total: input.students.length,
+      exported: input.students.length,
+    },
+    memories: {
+      total: input.memories.length,
+      exported: input.memories.length,
+    },
+    reviews: {
+      total: input.reviews.length,
+      exported: input.reviews.length,
+    },
+    weeklyReports: {
+      total: weeklyReports.length,
+      exported: weeklyReports.length,
+    },
+  };
+  const truncated =
+    input.truncated ??
+    (counts.memories.total > counts.memories.exported ||
+      counts.reviews.total > counts.reviews.exported ||
+      counts.weeklyReports.total > counts.weeklyReports.exported);
+  const statsLine = `导出统计：学生 ${formatCountEntry(counts.students)} 位 · 记忆 ${formatCountEntry(counts.memories)} 条 · 复盘 ${formatCountEntry(counts.reviews)} 篇 · 周报 ${formatCountEntry(counts.weeklyReports)} 份${truncated ? "（部分历史记录超出单次导出上限）" : ""}`;
+
   const lines: string[] = [
     "# 学管复盘助手 · 数据备份",
     "",
     `导出时间：${input.exportedAt}`,
+    statsLine,
     "",
     "## 长期记忆",
     "",
@@ -97,6 +148,27 @@ export function buildBackupMarkdown(input: {
         `### ${formatDateCN(review.reviewDate)}（${review.style === "concise" ? "简洁" : "详细"}）`,
         "",
         quoteBlock(review.finalText.trim()),
+        "",
+      );
+    }
+  }
+
+  lines.push("## 工作周报", "");
+
+  if (weeklyReports.length === 0) {
+    lines.push("（还没有工作周报）", "");
+  } else {
+    for (const report of weeklyReports) {
+      const statusLabel = report.status === "finalized" ? "已定稿" : "草稿";
+      const plainText = formatWeeklyReportPlainText(report.content, {
+        weekStart: report.weekStart,
+        weekEnd: report.weekEnd,
+      });
+
+      lines.push(
+        `### ${formatDateCN(report.weekStart)} 至 ${formatDateCN(report.weekEnd)}（${statusLabel}）`,
+        "",
+        quoteBlock(plainText),
         "",
       );
     }

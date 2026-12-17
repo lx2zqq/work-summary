@@ -1,15 +1,18 @@
 // 仅服务端使用：不要在客户端组件里 import 这个文件
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import { countDraftItems, normalizeDraft } from "@/lib/draft";
+import { MAX_NOTES, countDraftItems, normalizeDraft } from "@/lib/draft";
 import { draftSchema } from "@/lib/schema";
 import {
   MAX_FOLLOW_UP_ROUNDS,
   MAX_QUESTIONS_PER_ROUND,
+  SECTION_META,
   SECTION_ORDER,
   emptySections,
   type MemoryPromptItem,
+  type QAPair,
   type ReviewDraft,
+  type SectionKey,
 } from "@/lib/types";
 import {
   AGENT_BUDGET_MS,
@@ -398,6 +401,46 @@ export async function generateDraftWithUsage(
   );
 }
 
+const NEGATION_PREFIX_PATTERN =
+  /^(?:没有|无|暂无|没|不需要|不用|取消|撤销|未发生|今天没|今天没有|暂时没有|暂无进展)/;
+const NEGATION_TERM_PATTERN =
+  /(?:没有|无|暂无|取消|撤销|未成交|没续费|未续费|没试听|没沟通|没录入|没开会|不算|删掉|去掉)/;
+const SECTION_ANSWER_PATTERNS: Record<SectionKey, RegExp> = {
+  xueqing: /学情|作业|错题|上课|排课|自习/,
+  jiaoxiao: /家校|家长|微信|电话|面聊|沟通/,
+  yeji: /业绩|试听|续费|签单|转介绍|扩科|课耗|到访|定金/,
+  richang: /日常|复盘|反思|改进/,
+  xiaocheng: /小橙|录入/,
+  kunnan: /困难|卡点/,
+  jiaoyan: /教研|教讨会|研讨/,
+};
+
+function isSectionNegatedInAnswers(
+  key: SectionKey,
+  answers: QAPair[],
+): boolean {
+  for (const pair of answers) {
+    const answer = pair.answer.trim();
+    if (!answer) continue;
+
+    const hasNegation =
+      NEGATION_PREFIX_PATTERN.test(answer) ||
+      NEGATION_TERM_PATTERN.test(answer);
+    if (!hasNegation) continue;
+
+    if (pair.target === key) return true;
+
+    if (!pair.target || pair.target === "general") {
+      const combined = `${pair.question} ${answer}`;
+      if (SECTION_ANSWER_PATTERNS[key].test(combined)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function finalizeDraft(
   draft: ReviewDraft,
   context: PromptContext,
@@ -416,6 +459,12 @@ export function finalizeDraft(
       ...normalized,
       sections: current?.sections ?? emptySections(),
       dailyPhrase: current?.dailyPhrase ?? normalized.dailyPhrase,
+      ...(current?.sourceInputSignature
+        ? { sourceInputSignature: current.sourceInputSignature }
+        : {}),
+      ...(typeof current?.isFallback === "boolean"
+        ? { isFallback: current.isFallback }
+        : {}),
     };
   }
 
@@ -435,10 +484,16 @@ export function finalizeDraft(
       );
     }
 
-    // 调整详略只改正文，固定话术保持原样
+    // 调整详略只改正文，固定话术与来源标记保持原样
     return {
       ...normalized,
       dailyPhrase: current?.dailyPhrase ?? normalized.dailyPhrase,
+      ...(current?.sourceInputSignature
+        ? { sourceInputSignature: current.sourceInputSignature }
+        : {}),
+      ...(typeof current?.isFallback === "boolean"
+        ? { isFallback: current.isFallback }
+        : {}),
     };
   }
 
@@ -450,15 +505,26 @@ export function finalizeDraft(
     );
   }
 
-  // 最终稿漏掉整个栏目时，用当前草稿补上，避免已有内容被静默删除
+  // 绝不静默回填被清空的栏目，防止用户改口否定后旧稿内容复活；
+  // 仅当旧栏目未在问答中被否定且被清空时，补 1 条提示供用户核对。
   if (current) {
-    for (const key of SECTION_ORDER) {
-      if (
-        normalized.sections[key].length === 0 &&
-        current.sections[key].length > 0
-      ) {
-        normalized.sections[key] = [...current.sections[key]];
-      }
+    const clearedKeys = SECTION_ORDER.filter(
+      (key) =>
+        current.sections[key].length > 0 &&
+        normalized.sections[key].length === 0,
+    );
+    const unexplained = clearedKeys.filter(
+      (key) => !isSectionNegatedInAnswers(key, context.answers),
+    );
+
+    if (unexplained.length > 0 && normalized.notes.length < MAX_NOTES) {
+      const titles = unexplained
+        .map((key) => SECTION_META[key].title)
+        .join("、");
+      normalized.notes = [
+        ...normalized.notes,
+        `本次生成后「${titles}」已清空，如需保留可在编辑内容中补充。`,
+      ];
     }
   }
 

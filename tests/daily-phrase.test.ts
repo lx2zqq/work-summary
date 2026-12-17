@@ -139,6 +139,22 @@ describe("pickDailyPhrases", () => {
     // 49 条话术至少要有 12 种不同开头，避免整栏读起来像复制粘贴
     expect(openers.size).toBeGreaterThanOrEqual(12);
   });
+
+  it("meeting 与 mistake 池保持时间中性，不断言未发生的当日参会或学习事实", () => {
+    const unconfirmedFactPattern =
+      /今天|通过.*(?:会议|教研).*了|会议结束后|会议后|教研讨论后|会议中提到|教研中梳理了/;
+
+    for (const phrase of [...DAILY_PHRASES.meeting, ...DAILY_PHRASES.mistake]) {
+      expect(phrase).not.toMatch(unconfirmedFactPattern);
+    }
+
+    for (const text of ["明天开教研会", "今天没开会", "会议取消"]) {
+      const picks = pickDailyPhrases("2026-11-13", draftWith(text), 3);
+      for (const phrase of picks) {
+        expect(phrase).not.toMatch(unconfirmedFactPattern);
+      }
+    }
+  });
 });
 
 describe("停用内置话术", () => {

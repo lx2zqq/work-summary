@@ -40,7 +40,11 @@ import {
 import { PUT as putWeeklyReport } from "@/app/api/weekly-reports/[weekStart]/route";
 import { GET as exportWeeklyReport } from "@/app/api/weekly-reports/[weekStart]/export/route";
 import { POST as demoWeeklyExport } from "@/app/api/demo/weekly-export/route";
-import { saveWeeklyReport } from "@/lib/db/queries";
+import {
+  createMemory,
+  saveWeeklyReport,
+  updateSettings,
+} from "@/lib/db/queries";
 import { emptyDraft, type WeeklyReportContent } from "@/lib/types";
 import { createEmptyWeeklyReportContent } from "@/lib/weekly-report";
 
@@ -68,6 +72,7 @@ beforeEach(async () => {
   await db.delete(schema.reviews);
   await db.delete(schema.memories);
   await db.delete(schema.students);
+  await db.delete(schema.settings);
 
   vi.mocked(generateWeeklyReport).mockReset();
   vi.stubEnv("REVIEW_DEEPSEEK_API_KEY", "test-key");
@@ -368,6 +373,53 @@ describe("POST /api/weekly-reports/generate", () => {
 
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("关闭长期记忆开关时不向周报模型传记忆，重新开启后恢复", async () => {
+    const student = await db
+      .insert(schema.students)
+      .values({ name: "林小满", grade: "高一", status: "在读" })
+      .returning()
+      .then((rows) => rows[0]);
+
+    await seedReview("2026-11-24");
+    await createMemory({
+      scope: "student",
+      studentId: student.id,
+      studentName: student.name,
+      category: "报名续费",
+      content: "家长关注寒假续费安排。",
+      importance: 2,
+    });
+    vi.mocked(generateWeeklyReport).mockResolvedValue(buildContent());
+
+    await updateSettings({ enableMemory: false });
+
+    const offResponse = await generateWeeklyReportRoute(
+      jsonRequest(
+        "http://localhost/api/weekly-reports/generate",
+        { weekStart: "2026-11-25" },
+        "10.0.1.7",
+      ),
+    );
+    expect(offResponse.status).toBe(200);
+    const offInput = vi.mocked(generateWeeklyReport).mock.calls[0][0];
+    expect(offInput.memories).toEqual([]);
+    expect(JSON.stringify(offInput)).not.toContain("家长关注寒假续费安排");
+
+    await updateSettings({ enableMemory: true });
+
+    const onResponse = await generateWeeklyReportRoute(
+      jsonRequest(
+        "http://localhost/api/weekly-reports/generate",
+        { weekStart: "2026-11-25" },
+        "10.0.1.8",
+      ),
+    );
+    expect(onResponse.status).toBe(200);
+    const onInput = vi.mocked(generateWeeklyReport).mock.calls[1][0];
+    expect(onInput.memories).toHaveLength(1);
+    expect(onInput.memories[0].content).toBe("家长关注寒假续费安排。");
   });
 });
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { toast } from "sonner";
 import { answersFromConversation, type QuestionAnswer } from "@/lib/answers";
-import { normalizeDraft } from "@/lib/draft";
+import { computeInputSignature, normalizeDraft } from "@/lib/draft";
 import {
   clearGeneration,
   clearPersistedGeneration,
@@ -537,7 +537,15 @@ export function useReviewGeneration({
         return false;
       }
 
-      const nextDraft = normalizeDraft(data.draft, { maxQuestions: 0 });
+      const normalized = normalizeDraft(data.draft, { maxQuestions: 0 });
+      const fallbackRaw = (config.rawInput ?? rawInput).trim();
+      const nextDraft: ReviewDraft = {
+        ...normalized,
+        sourceInputSignature:
+          normalized.sourceInputSignature ??
+          computeInputSignature(fallbackRaw),
+        isFallback: true,
+      };
 
       updateGenerationResult(data.jobId, {
         draft: nextDraft,

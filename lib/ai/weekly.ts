@@ -2,9 +2,13 @@
 import type OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { weeklyReportContentSchema } from "@/lib/schema";
+import { renderReview } from "@/lib/template";
 import {
+  DEFAULT_SETTINGS,
   SECTION_META,
   SECTION_ORDER,
+  hasDraftContent,
+  type AppSettings,
   type MemoryPromptItem,
   type ReviewDraft,
   type WeeklyReportContent,
@@ -131,6 +135,7 @@ export type WeeklyGenerationInput = {
   reviews: WeeklySourceReview[];
   memories: MemoryPromptItem[];
   activeStudentsByGrade: string;
+  settings?: AppSettings;
 };
 
 function truncateChars(value: string, max: number): string {
@@ -187,14 +192,27 @@ function formatDraft(draft: ReviewDraft): string {
   return truncateChars(lines.join("\n"), MAX_DRAFT_TEXT_CHARS);
 }
 
-export function formatReview(review: WeeklySourceReview): string {
+export function formatReview(
+  review: WeeklySourceReview,
+  settings?: AppSettings,
+): string {
   const finalText = review.finalText.trim();
   const parts = [`【${review.reviewDate}】`];
 
   if (finalText) {
+    // 有结构化草稿时剔除每日固定话术与历史 dailyPhrase，避免通用套话混入周报事实；
+    // 纯手写或无结构化草稿的旧数据回退使用 finalText。
+    const sourceText = hasDraftContent(review.draft)
+      ? renderReview(
+          { ...review.draft, dailyPhrase: undefined },
+          review.reviewDate,
+          { ...(settings ?? DEFAULT_SETTINGS), showFixedPhrase: false },
+        )
+      : finalText;
+
     // 有最终稿时不再重复附带栏目草稿和流水账，显著压缩 prompt
     parts.push(
-      `最终稿：\n${truncateChars(finalText, MAX_FINAL_TEXT_CHARS)}`,
+      `最终稿：\n${truncateChars(sourceText, MAX_FINAL_TEXT_CHARS)}`,
     );
   } else {
     const draftText = formatDraft(review.draft);
@@ -237,7 +255,7 @@ function buildMessages(
         `【周次】${input.weekStart} 至 ${input.weekEnd}`,
         `【汇总区间】${input.sourceStartDate} 至 ${input.sourceEndDate}`,
         `【在读学员年级及人数】\n<<<\n${input.activeStudentsByGrade}\n>>>`,
-        `【日报】\n${input.reviews.map(formatReview).join("\n\n")}`,
+        `【日报】\n${input.reviews.map((review) => formatReview(review, input.settings)).join("\n\n")}`,
         `【长期记忆】\n${formatMemories(input.memories)}`,
         "请只输出 JSON。",
       ].join("\n\n"),

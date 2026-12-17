@@ -15,8 +15,36 @@ import {
 
 const MAX_ITEMS_PER_SECTION = 30;
 const MAX_QUESTIONS = MAX_QUESTIONS_PER_ROUND;
-const MAX_NOTES = 3;
+export const MAX_NOTES = 3;
 const VALID_TARGETS = new Set<string>([...SECTION_ORDER, "general"]);
+
+/** 对流水账原文计算稳定短指纹，浏览器与服务端共用 */
+export function computeInputSignature(rawInput: string): string {
+  const text = rawInput.trim();
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + index;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+
+  return `${text.length.toString(36)}-${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+}
+
+/** 仅当草稿带有正文且存在来源指纹、并与当前流水账不一致时判为过期 */
+export function isDraftInputStale(
+  draft: Pick<ReviewDraft, "sections" | "sourceInputSignature">,
+  rawInput: string,
+): boolean {
+  if (!draft.sourceInputSignature) return false;
+  if (!hasDraftContent(draft as ReviewDraft)) return false;
+
+  return draft.sourceInputSignature !== computeInputSignature(rawInput);
+}
 
 /** 生成和保存共用同一口径，只统计栏目正文，避免模板标题/emoji 被算成编辑改动 */
 export function countDraftItems(draft: ReviewDraft): number {
@@ -35,6 +63,8 @@ export function countDraftChars(draft: ReviewDraft): number {
 type DraftLike = {
   sections?: Partial<Record<SectionKey, string[]>>;
   dailyPhrase?: string | null;
+  sourceInputSignature?: string | null;
+  isFallback?: boolean;
   questions?: Array<{
     id?: string;
     text: string;
@@ -135,9 +165,18 @@ export function normalizeDraft(
     });
   }
 
+  const sourceInputSignature =
+    typeof input?.sourceInputSignature === "string"
+      ? input.sourceInputSignature.trim().slice(0, 64)
+      : "";
+
   return {
     sections,
     dailyPhrase: normalizeDailyPhrase(input?.dailyPhrase),
+    ...(sourceInputSignature ? { sourceInputSignature } : {}),
+    ...(typeof input?.isFallback === "boolean"
+      ? { isFallback: input.isFallback }
+      : {}),
     questions: questions.slice(0, maxQuestions),
     notes: uniqueClean(input?.notes).slice(0, MAX_NOTES),
   };
@@ -151,10 +190,18 @@ export function mergeFollowUpDraft(
   current: ReviewDraft,
   incoming: ReviewDraft,
 ): ReviewDraft {
+  const keepCurrent = hasDraftContent(current);
+  const sourceInputSignature = keepCurrent
+    ? current.sourceInputSignature
+    : incoming.sourceInputSignature;
+  const isFallback = keepCurrent ? current.isFallback : incoming.isFallback;
+
   return {
     ...incoming,
-    sections: hasDraftContent(current) ? current.sections : incoming.sections,
+    sections: keepCurrent ? current.sections : incoming.sections,
     dailyPhrase: current.dailyPhrase ?? incoming.dailyPhrase,
+    ...(sourceInputSignature ? { sourceInputSignature } : {}),
+    ...(typeof isFallback === "boolean" ? { isFallback } : {}),
   };
 }
 
@@ -164,7 +211,7 @@ export function fallbackDraft(rawInput: string): ReviewDraft {
     .split(/[\n。；;]+/)
     .map((part) => part.trim())
     .filter(Boolean)
-    .slice(0, 8)
+    .slice(0, MAX_ITEMS_PER_SECTION)
     .map((part) => part.slice(0, 600));
 
   const sections = emptySections();
@@ -173,6 +220,8 @@ export function fallbackDraft(rawInput: string): ReviewDraft {
 
   return {
     sections,
+    sourceInputSignature: computeInputSignature(rawInput),
+    isFallback: true,
     questions: [],
     notes: ["生成服务暂时没有连上，已按原文生成草稿，请手动调整。"],
   };

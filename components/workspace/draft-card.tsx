@@ -73,6 +73,10 @@ type Props = {
   onExtractMemory: () => void;
   /** 演示模式：记忆链接改为登录页 */
   demoMode?: boolean;
+  /** 是否由兜底规则生成（非 AI 正式整理） */
+  isFallback?: boolean;
+  /** 流水账原文相对当前正文是否发生过改动 */
+  inputStale?: boolean;
 };
 
 export function DraftCard({
@@ -92,6 +96,8 @@ export function DraftCard({
   onEdit,
   onExtractMemory,
   demoMode = false,
+  isFallback = false,
+  inputStale = false,
 }: Props) {
   // 生成期间统一显示等待态，避免先露出旧复盘再被新结果替换
   const displayContent = hasContent && !loading;
@@ -164,13 +170,17 @@ export function DraftCard({
               共 {charCount} 字
             </span>
           ) : null}
-          {displayContent ? (
+          {!displayContent ? (
+            <Badge tone="stone">待生成</Badge>
+          ) : isFallback ? (
+            <Badge tone="amber">临时草稿</Badge>
+          ) : inputStale ? (
+            <Badge tone="amber">流水账有更新</Badge>
+          ) : (
             <Badge tone="green">
               <Check className="mr-1 h-3 w-3" />
               可发送
             </Badge>
-          ) : (
-            <Badge tone="stone">待生成</Badge>
           )}
         </div>
       </header>

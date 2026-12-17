@@ -37,6 +37,7 @@ vi.mock("@/lib/ai/deepseek", async (importOriginal) => {
 import { generateDraftWithUsage } from "@/lib/ai/deepseek";
 import { POST as generateRoute } from "@/app/api/generate/route";
 import { getReviewByDate } from "@/lib/db/queries";
+import { computeInputSignature } from "@/lib/draft";
 import { emptyDraft, type ReviewDraft } from "@/lib/types";
 
 let pglite: PGlite;
@@ -139,6 +140,14 @@ describe("POST /api/generate", () => {
     expect(saved?.draft.sections.xueqing).toEqual([
       "完成家长沟通并记录反馈。",
     ]);
+    expect(saved?.draft.sourceInputSignature).toBe(
+      computeInputSignature("今天完成了家长沟通，记录了反馈。"),
+    );
+    expect(saved?.draft.isFallback).toBe(false);
+    expect(data.draft.sourceInputSignature).toBe(
+      saved?.draft.sourceInputSignature,
+    );
+    expect(data.draft.isFallback).toBe(false);
     expect(saved?.finalText).toContain("完成家长沟通并记录反馈。");
     expect(data.savedAt).toBe(saved?.updatedAt);
 
@@ -202,11 +211,45 @@ describe("POST /api/generate", () => {
 
     expect(response.status).toBe(200);
     const data = (await response.json()) as {
+      draft: ReviewDraft;
       fallback: boolean;
       savedAt?: string | null;
     };
     expect(data.fallback).toBe(true);
+    expect(data.draft.isFallback).toBe(true);
+    expect(data.draft.sourceInputSignature).toBe(
+      computeInputSignature("今天整理了资料。"),
+    );
     expect(data.savedAt ?? null).toBeNull();
     expect(await getReviewByDate("2026-11-17")).toBeNull();
+  });
+
+  it("restyle 模式保留原有的 sourceInputSignature 与 isFallback", async () => {
+    mockGeneratedDraft(draftWith("完成家长沟通并记录反馈（详细版）。"));
+    const originSig = computeInputSignature("原始流水账");
+
+    const response = await generateRoute(
+      jsonRequest(
+        {
+          date: "2026-11-18",
+          rawInput: "后来改过的流水账",
+          style: "detailed",
+          answers: [],
+          mode: "restyle",
+          round: 0,
+          currentDraft: {
+            ...draftWith("完成家长沟通。"),
+            sourceInputSignature: originSig,
+            isFallback: false,
+          },
+        },
+        "10.0.2.4",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as { draft: ReviewDraft };
+    expect(data.draft.sourceInputSignature).toBe(originSig);
+    expect(data.draft.isFallback).toBe(false);
   });
 });
