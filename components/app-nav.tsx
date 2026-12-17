@@ -139,53 +139,142 @@ const NON_TEXT_INPUT_TYPES = new Set([
 /** 判断聚焦目标是否为会唤起软键盘的文本输入控件 */
 function isTextInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLTextAreaElement) {
+    if (target.readOnly || target.disabled) return false;
+    return true;
+  }
   if (target instanceof HTMLInputElement) {
+    if (target.readOnly || target.disabled) return false;
     const type = (target.getAttribute("type") ?? "text").toLowerCase();
     return !NON_TEXT_INPUT_TYPES.has(type);
   }
   return Boolean(target.closest('[contenteditable="true"]'));
 }
 
+const FOCUS_RESTORE_DELAY = 100;
+const POINTER_RECHECK_DELAY = 100;
+const KEYBOARD_OPEN_DELTA = 120;
+const KEYBOARD_CLOSE_DELTA = 80;
+
+function getViewportSize() {
+  return {
+    width: window.visualViewport?.width ?? window.innerWidth,
+    height: window.visualViewport?.height ?? window.innerHeight,
+  };
+}
+
 export function MobileNav({ basePath = "" }: { basePath?: string }) {
   const { isActive, hrefFor } = useNavState(basePath);
+  const pathname = usePathname();
   const [inputFocused, setInputFocused] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
+
+  // 路由切换时立即重置底栏状态；对应 effect 会随之清理定时器和键盘标记
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    setInputFocused(false);
+  }
 
   // 微信内置浏览器和部分安卓 WebView 不遵守 interactive-widget，输入时主动收起底栏兜底
   useEffect(() => {
-    let timer: number | null = null;
+    let focusOutTimer: number | null = null;
+    let pointerTimer: number | null = null;
+    let keyboardOpen = false;
+    let { width: lastWidth, height: baselineHeight } = getViewportSize();
 
-    const clearTimer = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
+    const clearFocusOutTimer = () => {
+      if (focusOutTimer !== null) {
+        window.clearTimeout(focusOutTimer);
+        focusOutTimer = null;
+      }
+    };
+
+    const clearPointerTimer = () => {
+      if (pointerTimer !== null) {
+        window.clearTimeout(pointerTimer);
+        pointerTimer = null;
       }
     };
 
     const handleFocusIn = (event: FocusEvent) => {
       if (!isTextInputTarget(event.target)) return;
-      clearTimer();
+      clearFocusOutTimer();
       setInputFocused(true);
     };
 
     const handleFocusOut = () => {
-      clearTimer();
+      clearFocusOutTimer();
       // 延迟恢复，避免从一个输入框直接切到另一个时底栏闪烁
-      timer = window.setTimeout(() => {
-        timer = null;
-        setInputFocused(isTextInputTarget(document.activeElement));
-      }, 100);
+      focusOutTimer = window.setTimeout(() => {
+        focusOutTimer = null;
+        if (isTextInputTarget(document.activeElement)) return;
+        keyboardOpen = false;
+        setInputFocused(false);
+      }, FOCUS_RESTORE_DELAY);
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (isTextInputTarget(event.target)) return;
+      clearPointerTimer();
+      // 点击非输入区域后重新校验，兜底模态框关闭或输入框被卸载未触发 focusout
+      pointerTimer = window.setTimeout(() => {
+        pointerTimer = null;
+        if (isTextInputTarget(document.activeElement)) return;
+        keyboardOpen = false;
+        setInputFocused(false);
+      }, POINTER_RECHECK_DELAY);
+    };
+
+    const handleViewportChange = () => {
+      const { width, height } = getViewportSize();
+
+      // 宽度变化（含横竖屏切换）时重置基线
+      if (width !== lastWidth) {
+        lastWidth = width;
+        baselineHeight = height;
+        keyboardOpen = false;
+        return;
+      }
+
+      if (keyboardOpen) {
+        // 视口回升至基线 80px 以内，视为用户手动收起键盘（不强制 blur）
+        if (baselineHeight - height <= KEYBOARD_CLOSE_DELTA) {
+          keyboardOpen = false;
+          setInputFocused(false);
+        }
+        return;
+      }
+
+      if (!isTextInputTarget(document.activeElement)) {
+        // 非输入态记录较大高度，抵消地址栏伸缩 50-60px 的波动
+        baselineHeight = Math.max(baselineHeight, height);
+        return;
+      }
+
+      if (baselineHeight - height > KEYBOARD_OPEN_DELTA) {
+        keyboardOpen = true;
+        setInputFocused(true);
+      }
     };
 
     document.addEventListener("focusin", handleFocusIn);
     document.addEventListener("focusout", handleFocusOut);
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("orientationchange", handleViewportChange);
+    window.visualViewport?.addEventListener("resize", handleViewportChange);
 
     return () => {
-      clearTimer();
+      clearFocusOutTimer();
+      clearPointerTimer();
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("focusout", handleFocusOut);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("orientationchange", handleViewportChange);
+      window.visualViewport?.removeEventListener("resize", handleViewportChange);
     };
-  }, []);
+  }, [pathname]);
 
   return (
     <nav
