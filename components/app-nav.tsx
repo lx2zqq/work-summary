@@ -11,8 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { todayISO } from "@/lib/date";
 import {
   getSelectedDate,
@@ -124,11 +123,78 @@ export function DesktopNav({ basePath = "" }: { basePath?: string }) {
   );
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "file",
+  "range",
+  "color",
+  "hidden",
+  "image",
+]);
+
+/** 判断聚焦目标是否为会唤起软键盘的文本输入控件 */
+function isTextInputTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) {
+    const type = (target.getAttribute("type") ?? "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
+
 export function MobileNav({ basePath = "" }: { basePath?: string }) {
   const { isActive, hrefFor } = useNavState(basePath);
+  const [inputFocused, setInputFocused] = useState(false);
+
+  // 微信内置浏览器和部分安卓 WebView 不遵守 interactive-widget，输入时主动收起底栏兜底
+  useEffect(() => {
+    let timer: number | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!isTextInputTarget(event.target)) return;
+      clearTimer();
+      setInputFocused(true);
+    };
+
+    const handleFocusOut = () => {
+      clearTimer();
+      // 延迟恢复，避免从一个输入框直接切到另一个时底栏闪烁
+      timer = window.setTimeout(() => {
+        timer = null;
+        setInputFocused(isTextInputTarget(document.activeElement));
+      }, 100);
+    };
+
+    document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("focusout", handleFocusOut);
+
+    return () => {
+      clearTimer();
+      document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("focusout", handleFocusOut);
+    };
+  }, []);
 
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line/70 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
+    <nav
+      aria-hidden={inputFocused || undefined}
+      className={cn(
+        "fixed inset-x-0 bottom-0 z-30 border-t border-line/70 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md transition-[transform,opacity] duration-200 ease-out md:hidden",
+        inputFocused && "pointer-events-none translate-y-full opacity-0",
+      )}
+    >
       <div className="grid grid-cols-6">
         {NAV.map((item) => {
           const Icon = item.icon;
