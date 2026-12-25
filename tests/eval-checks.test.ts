@@ -6,6 +6,7 @@ import {
 } from "@/eval/cases";
 import {
   countItems,
+  getMentionedStudents,
   runChecks,
   type CheckInput,
 } from "@/lib/eval/checks";
@@ -306,8 +307,8 @@ describe("EVAL_CASES 数据集", () => {
     expect(validateCase(bad).length).toBeGreaterThan(0);
   });
 
-  it("覆盖 30 条以上且分类齐全", () => {
-    expect(EVAL_CASES.length).toBeGreaterThanOrEqual(30);
+  it("覆盖 40 条以上且包含 realistic 在内的分类齐全", () => {
+    expect(EVAL_CASES.length).toBeGreaterThanOrEqual(40);
 
     const tags = new Set(EVAL_CASES.flatMap((item) => item.tags));
     for (const tag of [
@@ -317,8 +318,31 @@ describe("EVAL_CASES 数据集", () => {
       "edge",
       "memory",
       "style",
+      "realistic",
     ]) {
       expect(tags.has(tag)).toBe(true);
     }
+  });
+});
+
+describe("getMentionedStudents", () => {
+  it("非 restyle 模式只返回输入中出现的名单学生", () => {
+    expect(
+      getMentionedStudents({
+        mode: "final",
+        rawInput: "今天林小满交了作业，跟陈一鸣家长电话沟通了。",
+        studentNames: ["林小满", "周子航", "陈一鸣"],
+      }),
+    ).toEqual(["林小满", "陈一鸣"]);
+  });
+
+  it("restyle 模式不启用工具，返回空数组", () => {
+    expect(
+      getMentionedStudents({
+        mode: "restyle",
+        rawInput: "林小满作业完成。",
+        studentNames: ["林小满"],
+      }),
+    ).toEqual([]);
   });
 });

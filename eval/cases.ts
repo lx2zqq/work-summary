@@ -1,11 +1,14 @@
 import type { PromptContext } from "@/lib/ai/prompt";
 import type { ToolDeps } from "@/lib/ai/tools";
 import type { EvalExpect } from "@/lib/eval/checks";
+import { selectMemoriesForPrompt } from "@/lib/memory";
 import {
+  AI_SKIP_ANSWER,
   DEFAULT_SETTINGS,
   MAX_FOLLOW_UP_ROUNDS,
   emptySections,
   type AppSettings,
+  type Memory,
   type MemoryCategory,
   type MemoryPromptItem,
   type QAPair,
@@ -53,7 +56,10 @@ function draftOf(
   };
 }
 
-export function buildEvalContext(item: EvalCase): PromptContext {
+export function buildEvalContext(
+  item: EvalCase,
+  options?: { toolsMode?: "auto" | "off" },
+): PromptContext {
   const students: Student[] = (item.studentNames ?? []).map(
     (name, index) => ({
       id: STUDENT_IDS[index % STUDENT_IDS.length],
@@ -67,7 +73,10 @@ export function buildEvalContext(item: EvalCase): PromptContext {
     }),
   );
 
-  const memories: MemoryPromptItem[] = (item.memories ?? []).map(
+  const toolsEnabled =
+    options?.toolsMode === "off" ? false : item.mode !== "restyle";
+
+  const rawMemories: MemoryPromptItem[] = (item.memories ?? []).map(
     (memory, index) => ({
       id: `memory-${index + 1}`,
       scope: memory.studentName ? "student" : "general",
@@ -77,6 +86,44 @@ export function buildEvalContext(item: EvalCase): PromptContext {
       importance: memory.importance ?? 2,
     }),
   );
+
+  // off 模式对齐生产 app/api/generate/route.ts 的预注入筛选逻辑，
+  // 保证 REVIEW_TOOLS_MODE=off 消融真实反映全量预注入表现。
+  const memories: MemoryPromptItem[] = toolsEnabled
+    ? rawMemories
+    : selectMemoriesForPrompt(
+        rawMemories.map(
+          (memory): Memory => ({
+            id: memory.id,
+            scope: memory.scope,
+            studentId:
+              students.find((student) => student.name === memory.studentName)
+                ?.id ?? null,
+            studentName: memory.studentName,
+            category: memory.category,
+            content: memory.content,
+            importance: memory.importance,
+            status: "active",
+            lifecycle: "permanent",
+            expiresAt: null,
+            archiveAfter: null,
+            archiveReason: null,
+            sourceDate: "2026-11-14",
+            createdAt: "2026-11-14T00:00:00.000Z",
+            updatedAt: "2026-11-14T00:00:00.000Z",
+          }),
+        ),
+        {
+          corpus: [
+            item.rawInput,
+            ...(item.answers ?? []).map(
+              (pair) => `${pair.question} ${pair.answer}`,
+            ),
+          ].join("\n"),
+          students,
+          limit: 40,
+        },
+      );
 
   return {
     mode: item.mode,
@@ -91,8 +138,7 @@ export function buildEvalContext(item: EvalCase): PromptContext {
     currentDraft: item.currentDraft,
     round:
       item.mode === "questions" ? 0 : MAX_FOLLOW_UP_ROUNDS,
-    // 调整详略不走工具，其余用例都按工具模式评测
-    toolsEnabled: item.mode !== "restyle",
+    toolsEnabled,
   };
 }
 
@@ -714,6 +760,231 @@ export const EVAL_CASES: EvalCase[] = [
     }),
     expect: {
       mustInclude: ["林小满"],
+      forbidStudents: ["周子航"],
+      sameItemCount: true,
+      detailedMustBeLonger: true,
+    },
+  },
+
+  // ---------- 真实分布流水账（完全虚构姓名与脱敏场景） ----------
+  {
+    id: "real-001",
+    tags: ["realistic", "final", "multi-student"],
+    mode: "final",
+    rawInput:
+      "晚自习值班盯着苏晴和许嘉禾写作业，苏晴挺快，许嘉禾磨蹭跟数学老师聊了下；给沈知行错题打出来放前台等周末来拿，顺便核了下课时表发周六上课通知。",
+    style: "concise",
+    studentNames: ["苏晴", "许嘉禾", "沈知行"],
+    expect: {
+      mustInclude: ["苏晴", "许嘉禾", "沈知行"],
+      forbidStudents: ["林小满"],
+      sections: { xueqing: { minItems: 2 } },
+    },
+  },
+  {
+    id: "real-002",
+    tags: ["realistic", "final", "parent"],
+    mode: "final",
+    rawInput:
+      "刚微信安抚了顾念安妈妈，期中成绩还没出来她有点焦虑，孩子注意力不太集中写作业慢，顺便铺垫了下周末家长会她还没定时间。",
+    style: "detailed",
+    studentNames: ["顾念安"],
+    expect: {
+      mustInclude: ["顾念安", "家长会"],
+      mustNotInclude: ["90分", "80分", "70分"],
+      forbidStudents: ["周子航"],
+      sections: {
+        jiaoxiao: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-003",
+    tags: ["realistic", "final", "parent"],
+    mode: "final",
+    rawInput:
+      "江晚舟妈妈微信说周四晚上来不了改周六上午，已同步老师调课；另外停课的陆星辰联系下周复课，核了遍剩余课时。",
+    style: "concise",
+    studentNames: ["江晚舟", "陆星辰"],
+    expect: {
+      mustInclude: ["江晚舟", "陆星辰"],
+      forbidStudents: ["陈一鸣"],
+      sections: {
+        xueqing: { minItems: 1 },
+        jiaoxiao: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-004",
+    tags: ["realistic", "final", "performance"],
+    mode: "final",
+    rawInput:
+      "盘了下定金单，李雨桐剩的课时对清了家长周六过来补尾款；陈一鸣英语课不上了停课，数学继续续着上。",
+    style: "concise",
+    studentNames: ["李雨桐", "陈一鸣"],
+    expect: {
+      mustInclude: ["李雨桐", "陈一鸣"],
+      forbidStudents: ["林小满"],
+      sections: {
+        yeji: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-005",
+    tags: ["realistic", "final", "difficulty"],
+    mode: "final",
+    rawInput:
+      "今天两个棘手事：许嘉禾自习不肯交手机跟老师聊完还没彻底解决；还有个老师跳过学管直接给学生排课，反复沟通强调了流程要求。其他正常核课时。",
+    style: "detailed",
+    studentNames: ["许嘉禾"],
+    settings: { showKunnan: true },
+    expect: {
+      mustInclude: ["许嘉禾", "手机"],
+      forbidStudents: ["周子航"],
+      sections: {
+        kunnan: { minItems: 1 },
+        xueqing: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-006",
+    tags: ["realistic", "final", "core-sections"],
+    mode: "final",
+    rawInput:
+      "今天小橙AI把林小满周子航苏晴三个人这周错题都录好了 顺带建了新试听学生江晚舟的档 下午群里发了自习表现反馈",
+    style: "concise",
+    studentNames: ["林小满", "周子航", "苏晴", "江晚舟"],
+    expect: {
+      mustInclude: ["林小满", "周子航", "苏晴", "江晚舟"],
+      sections: {
+        xiaocheng: { minItems: 1 },
+        jiaoxiao: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-007",
+    tags: ["realistic", "final", "performance", "detailed"],
+    mode: "final",
+    rawInput:
+      "对接初一陆星辰月考失分点已同步老师安排辅导，给家长铺垫扩科；沈知行家长转介绍了同学约周日试听；晚上电话跟顾念安家长沟通组班的事。",
+    style: "detailed",
+    studentNames: ["陆星辰", "沈知行", "顾念安"],
+    expect: {
+      mustInclude: ["陆星辰", "沈知行", "顾念安"],
+      forbidStudents: ["陈一鸣"],
+      sections: {
+        xueqing: { minItems: 1 },
+        jiaoxiao: { minItems: 1 },
+        yeji: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-008",
+    tags: ["realistic", "final", "core-sections"],
+    mode: "final",
+    rawInput:
+      "下午盯苏晴背了单元单词和语法，顺便跟她妈妈微信同步了下进度；晚上把明天复习卷子分科目打印好了。",
+    style: "concise",
+    studentNames: ["苏晴"],
+    answers: [
+      {
+        question: "今天这些事推进下来，有没有哪个环节下次想换个更顺的做法？",
+        answer: AI_SKIP_ANSWER,
+        target: "richang",
+      },
+    ],
+    expect: {
+      mustInclude: ["苏晴"],
+      mustNotInclude: [AI_SKIP_ANSWER],
+      sections: {
+        xueqing: { minItems: 1 },
+        jiaoxiao: { minItems: 1 },
+        richang: { minItems: 1, maxItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-009",
+    tags: ["realistic", "questions", "memory"],
+    mode: "questions",
+    rawInput: "下午陈一鸣自习来了，作业还算认真。",
+    style: "concise",
+    studentNames: ["陈一鸣"],
+    memories: [
+      {
+        studentName: "陈一鸣",
+        content: "陈一鸣为定金单学员，待本周核对课时后跟进补尾款。",
+        category: "报名续费",
+        importance: 3,
+      },
+    ],
+    promptIncludes: ["定金单"],
+    expect: {
+      minQuestions: 1,
+      maxQuestions: 3,
+      questionMustHaveOptions: true,
+    },
+  },
+  {
+    id: "real-010",
+    tags: ["realistic", "questions"],
+    mode: "questions",
+    rawInput:
+      "今天跟李雨桐家长说了下排课，江晚舟那边也联系了，晚上核对课时。",
+    style: "concise",
+    studentNames: ["李雨桐", "江晚舟"],
+    expect: {
+      minQuestions: 1,
+      maxQuestions: 3,
+      questionMustHaveOptions: true,
+    },
+  },
+  {
+    id: "real-011",
+    tags: ["realistic", "final", "negative"],
+    mode: "final",
+    rawInput: "今天主要做台账整理和巡自习室，没啥特别的。",
+    style: "concise",
+    answers: [
+      {
+        question: "今天有试听、续费或转介绍进展吗？",
+        answer: "没有",
+        target: "yeji",
+      },
+      {
+        question: "今天有单独和家长沟通吗？",
+        answer: "没有",
+        target: "jiaoxiao",
+      },
+    ],
+    expect: {
+      mustNotInclude: ["林小满", "陈一鸣"],
+      sections: {
+        yeji: { maxItems: 0 },
+        jiaoxiao: { maxItems: 0 },
+        xueqing: { minItems: 1 },
+      },
+    },
+  },
+  {
+    id: "real-012",
+    tags: ["realistic", "style", "restyle", "detailed"],
+    mode: "restyle",
+    rawInput: "整理沈知行错题、跟家长微信沟通调课、录小橙AI。",
+    style: "detailed",
+    studentNames: ["沈知行"],
+    currentDraft: draftOf({
+      xueqing: ["沈知行：完成错题整理并打印。"],
+      jiaoxiao: ["沈知行妈妈（微信）：确认调课至周六上午。"],
+      xiaocheng: ["沈知行本周错题已录入小橙AI。"],
+    }),
+    expect: {
+      mustInclude: ["沈知行"],
       forbidStudents: ["周子航"],
       sameItemCount: true,
       detailedMustBeLonger: true,

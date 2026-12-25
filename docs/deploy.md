@@ -4,7 +4,7 @@
 
 - 本地开发：PGlite，不需要安装数据库；
 - 生产数据库：本机自建 PostgreSQL（`127.0.0.1` 直连）或云托管 PostgreSQL；
-- 应用：Next.js 以 Node 服务常驻腾讯云轻量服务器，systemd 托管，Nginx/Caddy 反向代理；
+- 应用：Next.js 以 Node 服务常驻腾讯云轻量服务器，systemd 托管，Caddy 反向代理；
 - 发布：GitHub Actions 在 `main` 的 CI 通过后，通过 SSH 执行 `scripts/deploy.sh`。
 
 ## 环境变量
@@ -84,9 +84,9 @@ DATABASE_URL=postgresql://work_summary:<密码>@127.0.0.1:5432/work_summary
 DATABASE_URL='postgresql://...' npm run db:migrate
 ```
 
-迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`weekly_reports`、`usage_events` 六张表，以及 Drizzle 的迁移历史；可用 `psql "$DATABASE_URL" -c '\dt'` 确认。
+迁移成功后应看到 `reviews`、`students`、`settings`、`memories`、`weekly_reports`、`usage_events` 六张表，以及 Drizzle 的迁移历史（当前最新迁移为 `drizzle/0007_student_renewal.sql`）；可用 `psql "$DATABASE_URL" -c '\dt'` 确认。
 
-本次升级包含 `drizzle/0004_serious_lord_hawal.sql`（`memories` 生命周期字段）。`npm run db:migrate` 会自动执行；存量记忆默认 `lifecycle=permanent`，不会被自动归档。如需对旧记忆做一次性分类：
+存量记忆默认 `lifecycle=permanent`，不会被自动归档。如需对历史旧记忆做一次性生命周期分类：
 
 ```bash
 npm run memories:classify             # 默认 dry-run，只打印建议，不写库
@@ -107,7 +107,7 @@ npm run memories:classify -- --apply  # 确认 dry-run 结果后再写库
 
 如果实际路径或服务名不同，在服务器上设置 `APP_DIR` / `SERVICE`，或直接修改 `scripts/deploy.sh` 的默认值。
 
-1. 安装 Node.js 22（与 CI 一致）、Git、Nginx 或 Caddy。
+1. 安装 Node.js 22（与 CI 一致）、Git、Caddy。
 2. 把仓库克隆到默认目录：
 
 ```bash
@@ -150,7 +150,7 @@ sudo systemctl enable --now work-summary
 curl -fsS http://127.0.0.1:3000/login > /dev/null
 ```
 
-6. 用 Nginx 或 Caddy 把 HTTPS 域名反代到 `127.0.0.1:3000`。手机语音和剪贴板都要求 HTTPS。
+6. 用 Caddy 把 HTTPS 域名反代到 `127.0.0.1:3000`。手机语音和剪贴板都要求 HTTPS。
 7. 如果反向代理已经统一添加 HSTS，可以在服务器 `.env` 设置 `DISABLE_HSTS=1`，避免应用重复下发同名响应头，然后重启服务。
 
 `scripts/deploy.sh` 默认用 `NODE_OPTIONS=--max-old-space-size=1536` 构建；服务器内存较小且构建被 OOM 杀掉时，可在服务器上覆盖 `NODE_OPTIONS` 或增加 swap。
@@ -197,7 +197,7 @@ ssh-keyscan -H <服务器域名或 IP>
 
 ## 5. 手机使用
 
-- 通过 Nginx/Caddy 配置 HTTPS 后，手机浏览器直接打开域名。
+- 通过 Caddy 配置 HTTPS 后，手机浏览器直接打开域名。
 - iPhone Safari：分享 → 添加到主屏幕；Android Chrome：菜单 → 安装应用。
 - 语音输入必须 HTTPS。
 - 支持的浏览器使用 Web Speech API；Chrome 的语音服务依赖 Google 网络，国内可能失败。
@@ -228,6 +228,6 @@ ssh-keyscan -H <服务器域名或 IP>
 - **`unsupported startup parameter: pgbouncer`**：连接串混入 Prisma 专用参数；删掉 `pgbouncer=true` 和 `connection_limit=1`。应用运行时会自动清理，但迁移脚本和外部工具仍需手动处理。
 - **`relation does not exist` / 没有表**：迁移没跑成功，或 `DATABASE_URL` 指向了另一个数据库实例。
 - **GitHub Actions 部署失败**：检查四个 Secrets、CI 是否成功、服务器工作区是否干净、`git pull --ff-only` 是否冲突、`npm ci` 和 `npm run build` 是否成功、部署用户是否有免密 `systemctl restart` 权限。
-- **Nginx/Caddy 502 或超时**：先 `systemctl status work-summary`，再 `curl http://127.0.0.1:3000/login`；如果本机正常，检查反向代理 upstream 和超时配置。
+- **Caddy 502 或超时**：先 `systemctl status work-summary`，再 `curl http://127.0.0.1:3000/login`；如果本机正常，检查反向代理 upstream 和超时配置。
 - **构建被 OOM 杀掉**：`scripts/deploy.sh` 默认 `--max-old-space-size=1536`；小内存服务器可调大或增加 swap。
 - **PGlite 初始化失败 / 数据库被锁**：同一时间只能有一个进程打开 PGlite；不要同时开多个 dev server 或在 dev 运行时迁移。生产请用 PostgreSQL。

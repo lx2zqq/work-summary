@@ -16,7 +16,9 @@
     "stats": "tsx scripts/stats.ts",
     "memories:classify": "tsx scripts/backfill-memory-lifecycle.ts",
     "eval": "tsx scripts/eval.ts --mode=offline",
-    "eval:ai": "tsx scripts/eval.ts --mode=ai"
+    "eval:ai": "tsx scripts/eval.ts --mode=ai",
+    "eval:threshold": "tsx scripts/eval-memory-threshold.ts",
+    "eval:ablation": "tsx scripts/eval-ablation.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

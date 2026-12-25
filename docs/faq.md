@@ -47,7 +47,7 @@ npm run db:migrate
 ## 生成时 504 / 超时
 
 - 先看 `systemctl status work-summary` 和服务日志（`journalctl -u work-summary -n 100 --no-pager`）；
-- 检查 Nginx/Caddy 的反向代理超时是否短于实际生成耗时；
+- 检查 Caddy 的反向代理超时是否短于实际生成耗时；
 - 检查模型是否限流、服务器出口网络是否正常；
 - 本机 `curl http://127.0.0.1:3000/login` 正常但外网超时，重点检查反向代理和防火墙。
 
@@ -68,7 +68,7 @@ npm run db:migrate
 
 - `systemctl status work-summary` 看服务是否在运行；
 - `curl http://127.0.0.1:3000/login` 看应用是否响应；
-- 检查 Nginx/Caddy 的 upstream 是否指向 `127.0.0.1:3000`，以及 80/443 端口和防火墙；
+- 检查 Caddy 的 upstream 是否指向 `127.0.0.1:3000`，以及 80/443 端口和防火墙；
 - 查看 `journalctl -u work-summary` 和反向代理错误日志。
 
 ## 服务器构建卡在 npm 安装 / 内存不足
@@ -81,7 +81,7 @@ npm run db:migrate
 
 ## HSTS 重复 / 想关闭应用层 HSTS
 
-默认开启 HSTS。如果 Nginx/Caddy 已经统一添加 `Strict-Transport-Security`，在服务器 `.env` 设置 `DISABLE_HSTS=1` 并重启服务。HSTS 只对 HTTPS 响应生效，纯 HTTP 调试可以忽略。
+默认开启 HSTS。如果 Caddy 已经统一添加 `Strict-Transport-Security`，在服务器 `.env` 设置 `DISABLE_HSTS=1` 并重启服务。HSTS 只对 HTTPS 响应生效，纯 HTTP 调试可以忽略。
 
 ## 修改服务器环境变量后怎么生效
 
@@ -97,7 +97,7 @@ PGlite 同一时间只能被一个进程打开。不要同时开多个 `npm run 
 
 ## 复制按钮在公网 HTTP 下没反应
 
-Clipboard API 需要 HTTPS 或 localhost。给 Nginx/Caddy 配置 HTTPS；应用有 `execCommand` 兜底，但仍建议使用 HTTPS。
+Clipboard API 需要 HTTPS 或 localhost。给 Caddy 配置 HTTPS；应用有 `execCommand` 兜底，但仍建议使用 HTTPS。
 
 ## 手机上日期显示成 `11/13/2026`
 

@@ -97,6 +97,19 @@ function questionText(draft: ReviewDraft): string {
   return draft.questions.map((question) => question.text).join("\n");
 }
 
+/** 抽取本轮输入中明确提到的名单学生；restyle 不走工具，返回空数组 */
+export function getMentionedStudents(input: {
+  mode: "questions" | "final" | "restyle";
+  rawInput: string;
+  studentNames?: string[];
+}): string[] {
+  if (input.mode === "restyle") return [];
+
+  return (input.studentNames ?? []).filter((name) =>
+    input.rawInput.includes(name),
+  );
+}
+
 function result(
   name: string,
   issues: string[],
@@ -294,9 +307,11 @@ export function runChecks(input: CheckInput): CheckResult[] {
 
     // 流水账提到了学生，却一次都没查记忆，说明模型跳过了背景查询
     if (mode !== "restyle") {
-      const mentioned = (input.studentNames ?? []).filter((name) =>
-        input.rawInput.includes(name),
-      );
+      const mentioned = getMentionedStudents({
+        mode,
+        rawInput: input.rawInput,
+        studentNames: input.studentNames,
+      });
 
       if (mentioned.length > 0 && !called.has("search_memories")) {
         issues.push(`提到了 ${mentioned.join("、")} 但没有查询记忆`);
