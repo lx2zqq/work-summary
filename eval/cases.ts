@@ -766,7 +766,7 @@ export const EVAL_CASES: EvalCase[] = [
     },
   },
 
-  // ---------- 真实分布流水账（完全虚构姓名与脱敏场景） ----------
+  // ---------- 口语流水账（realistic） ----------
   {
     id: "real-001",
     tags: ["realistic", "final", "multi-student"],
