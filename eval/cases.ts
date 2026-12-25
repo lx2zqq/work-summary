@@ -854,7 +854,7 @@ export const EVAL_CASES: EvalCase[] = [
     tags: ["realistic", "final", "core-sections"],
     mode: "final",
     rawInput:
-      "今天小橙AI把林小满周子航苏晴三个人这周错题都录好了 顺带建了新试听学生江晚舟的档 下午群里发了自习表现反馈",
+      "今天小橙AI把林小满周子航苏晴三个人这周错题都录好了 顺带建了新试听学生江晚舟的档 下午家长群里发了自习表现反馈",
     style: "concise",
     studentNames: ["林小满", "周子航", "苏晴", "江晚舟"],
     expect: {

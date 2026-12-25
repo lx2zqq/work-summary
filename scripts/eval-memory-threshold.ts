@@ -16,10 +16,10 @@ export type LabeledMemoryPair = {
 };
 
 /**
- * 48 对学管常见记忆样本（24 正 / 24 负，虚拟姓名），用于离线扫描 Dice 阈值。
+ * 60 对学管常见记忆样本（30 正 / 30 负，虚拟姓名），用于离线扫描 Dice 阈值。
  */
 export const LABELED_MEMORY_PAIRS: LabeledMemoryPair[] = [
-  // ---------- 正样本（24 对：同一件事的不同措辞或状态推进，应合并更新） ----------
+  // ---------- 正样本（30 对：同一件事的不同措辞或状态推进，应合并更新） ----------
   {
     id: "pos-01",
     category: "报名续费",
@@ -212,8 +212,56 @@ export const LABELED_MEMORY_PAIRS: LabeledMemoryPair[] = [
     existing: "本月底前完成在读学员期中复习资料按科目分层打印发放。",
     incoming: "在读学员期中复习分层资料已整理完毕，月底前发放到位。",
   },
+  {
+    id: "pos-25",
+    category: "课时排课",
+    shouldMerge: true,
+    note: "请假后补课时间确认",
+    existing: "周子航周三晚英语课因发烧请假，待周末安排补课。",
+    incoming: "周子航周三晚英语课发烧请假，已确认周六上午补课。",
+  },
+  {
+    id: "pos-26",
+    category: "报名续费",
+    shouldMerge: true,
+    note: "试听意向转正式报名",
+    existing: "陆星辰化学试听课反馈不错，家长计划本周办理报名。",
+    incoming: "陆星辰化学试听课后已办理报名交费，下周起正式上课。",
+  },
+  {
+    id: "pos-27",
+    category: "学习习惯",
+    shouldMerge: true,
+    note: "审题习惯状态更新",
+    existing: "江晚舟做数学应用题容易漏看题干里的单位和限定条件。",
+    incoming: "江晚舟数学应用题审题时仍常忽略限定条件，已提醒圈画。",
+  },
+  {
+    id: "pos-28",
+    category: "成绩薄弱点",
+    shouldMerge: true,
+    note: "英语写作薄弱点改写",
+    existing: "许嘉禾英语作文语法错误较多，句型偏单一需要积累模板。",
+    incoming: "许嘉禾英语写作语法错漏仍然偏多，建议背诵高分句型模板。",
+  },
+  {
+    id: "pos-29",
+    category: "家长沟通",
+    shouldMerge: true,
+    note: "面聊约访时间确认",
+    existing: "李雨桐爸爸约周四傍晚来校区面聊期中成绩和提分计划。",
+    incoming: "李雨桐爸爸已确认周四傍晚到校区面聊期中成绩及后续计划。",
+  },
+  {
+    id: "pos-30",
+    category: "性格情绪",
+    shouldMerge: true,
+    note: "课堂自信心状态更新",
+    existing: "苏晴在小组讨论时比较腼腆，回答问题声音小怕说错。",
+    incoming: "苏晴在课堂小组讨论时仍略显腼腆，鼓励后已愿意主动举手发言。",
+  },
 
-  // ---------- 负样本（24 对：同学生同分类下的不同事件，不应合并） ----------
+  // ---------- 负样本（30 对：同学生同分类下的不同事件，不应合并） ----------
   {
     id: "neg-01",
     category: "课时排课",
@@ -405,6 +453,54 @@ export const LABELED_MEMORY_PAIRS: LabeledMemoryPair[] = [
     note: "教研会议 vs 家长开放日",
     existing: "本周三下午组织学管部教研，复盘期中跟进话术。",
     incoming: "下周六上午举办校区家长开放日，需提前布置教室。",
+  },
+  {
+    id: "neg-25",
+    category: "课时排课",
+    shouldMerge: false,
+    note: "共享句式难负例（不同周次和学科调课）",
+    existing: "陈一鸣本周三晚数学课临时调到周五，家长已确认。",
+    incoming: "陈一鸣下周四下午英语课改到周六，家长已确认。",
+  },
+  {
+    id: "neg-26",
+    category: "报名续费",
+    shouldMerge: false,
+    note: "共享句式难负例（不同学期和学科一对一）",
+    existing: "陆星辰秋季物理一对一课程已交定金，约定周六补尾款。",
+    incoming: "陆星辰寒假化学一对一课程已签单，周日发放课表。",
+  },
+  {
+    id: "neg-27",
+    category: "家长沟通",
+    shouldMerge: false,
+    note: "共享句式难负例（不同时间与事项反馈）",
+    existing: "林小满妈妈每周五微信反馈校内数学作业进度。",
+    incoming: "林小满妈妈每周日微信沟通寒假英语阅读计划。",
+  },
+  {
+    id: "neg-28",
+    category: "学习习惯",
+    shouldMerge: false,
+    note: "共享句式难负例（不同学科自习表现）",
+    existing: "顾念安在自习室写数学作业容易走神，需要定时提醒。",
+    incoming: "顾念安在自习室背英语课文容易犯困，需要抽查进度。",
+  },
+  {
+    id: "neg-29",
+    category: "成绩薄弱点",
+    shouldMerge: false,
+    note: "共享句式难负例（物理不同模块薄弱点）",
+    existing: "沈知行物理力学受力分析题容易漏画摩擦力丢分。",
+    incoming: "沈知行物理电学电路故障题容易判错短路点丢分。",
+  },
+  {
+    id: "neg-30",
+    category: "家长沟通",
+    shouldMerge: false,
+    note: "共享句式难负例（不同学科班型咨询）",
+    existing: "苏晴妈妈微信咨询春季数学小班课的排课时间和费用。",
+    incoming: "苏晴妈妈微信咨询寒假英语写作班的试听时间和名额。",
   },
 ];
 

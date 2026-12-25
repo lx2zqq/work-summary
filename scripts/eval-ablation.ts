@@ -8,7 +8,11 @@ import {
   validateCase,
   type EvalCase,
 } from "@/eval/cases";
-import { formatAblationComparisonMarkdown } from "@/lib/eval/metrics";
+import {
+  formatAblationComparisonMarkdown,
+  formatAblationJudgeComparisonMarkdown,
+  summarizeMultiRunJudge,
+} from "@/lib/eval/metrics";
 import {
   executeMultiRunEval,
   type EvalPassOutput,
@@ -178,7 +182,14 @@ async function main() {
   });
 
   const generatedAt = new Date().toISOString();
-  const markdown = [
+  const judgeSummary = useJudge
+    ? {
+        auto: summarizeMultiRunJudge(auto.runs),
+        off: summarizeMultiRunJudge(off.runs),
+      }
+    : undefined;
+
+  const sections = [
     "# REVIEW_TOOLS_MODE 消融对比报告",
     "",
     `- 生成时间：${generatedAt}`,
@@ -193,11 +204,25 @@ async function main() {
       auto: auto.summary,
       off: off.summary,
     }),
+  ];
+
+  if (judgeSummary) {
+    sections.push(
+      "",
+      "## LLM Judge 对比",
+      "",
+      formatAblationJudgeComparisonMarkdown(judgeSummary),
+    );
+  }
+
+  sections.push(
     "",
     "## 分标签通过率对比",
     "",
     formatTagComparison(auto, off),
-  ].join("\n");
+  );
+
+  const markdown = sections.join("\n");
 
   const report = {
     generatedAt,
@@ -206,6 +231,7 @@ async function main() {
     tags,
     runsPerMode: runs,
     useJudge,
+    ...(judgeSummary ? { judgeSummary } : {}),
     auto,
     off,
   };

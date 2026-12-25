@@ -72,6 +72,26 @@ export type TagPassSummary = {
   passed: number;
 };
 
+export type EvalJudgeScoreInput = {
+  factuality: number;
+  completeness: number;
+  usability: number;
+};
+
+export type EvalJudgeResultInput = {
+  judge?: EvalJudgeScoreInput;
+  judgeError?: string;
+};
+
+export type MultiRunJudgeSummary = {
+  scoredCount: number;
+  errorCount: number;
+  attemptedCount: number;
+  factualityMean: number | null;
+  completenessMean: number | null;
+  usabilityMean: number | null;
+};
+
 function average(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -303,5 +323,55 @@ export function formatAblationComparisonMarkdown(input: {
     `| 全量用例工具调用覆盖率 | ${fmtPct(auto.toolCallRateMean)} | ${fmtPct(off.toolCallRateMean)} | ${fmtSigned((auto.toolCallRateMean - off.toolCallRateMean) * 100, " pp")} |`,
     `| 提及学生用例查记忆合规率 | ${auto.memoryLookupComplianceRateMean === null ? "—" : `${fmtPct(auto.memoryLookupComplianceRateMean)}（每轮 ${auto.memoryLookupRequiredCount} 条）`} | 不适用（预注入） | — |`,
     `| 降级次数（总计） | ${auto.degradedTotal} | ${off.degradedTotal} | ${fmtSigned(auto.degradedTotal - off.degradedTotal, "", 0)} |`,
+  ].join("\n");
+}
+
+export function summarizeMultiRunJudge(
+  runs: Array<{ results: EvalJudgeResultInput[] }>,
+): MultiRunJudgeSummary {
+  const items = runs.flatMap((run) => run.results);
+  const scored = items.filter(
+    (item): item is { judge: EvalJudgeScoreInput; judgeError?: string } =>
+      item.judge !== undefined,
+  );
+  const errorCount = items.filter(
+    (item) => item.judge === undefined && Boolean(item.judgeError),
+  ).length;
+  const scoredCount = scored.length;
+
+  return {
+    scoredCount,
+    errorCount,
+    attemptedCount: scoredCount + errorCount,
+    factualityMean: average(scored.map((item) => item.judge.factuality)),
+    completenessMean: average(scored.map((item) => item.judge.completeness)),
+    usabilityMean: average(scored.map((item) => item.judge.usability)),
+  };
+}
+
+function fmtJudgeScore(value: number | null): string {
+  return value === null ? "—" : `${value.toFixed(2)} / 2`;
+}
+
+function fmtJudgeDelta(a: number | null, b: number | null): string {
+  if (a === null || b === null) return "—";
+  const diff = a - b;
+  const normalized = Math.abs(Number(diff.toFixed(2))) === 0 ? 0 : diff;
+  return fmtSigned(normalized, "", 2);
+}
+
+export function formatAblationJudgeComparisonMarkdown(input: {
+  auto: MultiRunJudgeSummary;
+  off: MultiRunJudgeSummary;
+}): string {
+  const { auto, off } = input;
+
+  return [
+    "| 指标 | `REVIEW_TOOLS_MODE=auto` | `REVIEW_TOOLS_MODE=off` | 差值（auto - off） |",
+    "| --- | --- | --- | --- |",
+    `| 有效打分 / 错误条数 | ${auto.scoredCount} / ${auto.errorCount} | ${off.scoredCount} / ${off.errorCount} | — |`,
+    `| 事实一致性（factuality） | ${fmtJudgeScore(auto.factualityMean)} | ${fmtJudgeScore(off.factualityMean)} | ${fmtJudgeDelta(auto.factualityMean, off.factualityMean)} |`,
+    `| 完整性（completeness） | ${fmtJudgeScore(auto.completenessMean)} | ${fmtJudgeScore(off.completenessMean)} | ${fmtJudgeDelta(auto.completenessMean, off.completenessMean)} |`,
+    `| 可发送性（usability） | ${fmtJudgeScore(auto.usabilityMean)} | ${fmtJudgeScore(off.usabilityMean)} | ${fmtJudgeDelta(auto.usabilityMean, off.usabilityMean)} |`,
   ].join("\n");
 }

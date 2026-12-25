@@ -3,7 +3,7 @@
 评测分三类：
 
 1. **离线检查**：数据集自检、`auto` / `off` 双模式 Prompt 组装、模板渲染，不调用模型，可进 CI；
-2. **记忆去重阈值扫描**：复用 `lib/memory.ts` 的 Dice 相似度在 48 对标注样本上扫描 `0.30–0.60`，不调用模型；
+2. **记忆去重阈值扫描**：复用 `lib/memory.ts` 的 Dice 相似度在 60 对标注样本上扫描 `0.30–0.60`，不调用模型；
 3. **真实模型评测与消融对比**：调用 DeepSeek 生成结果，支持单轮/多轮统计、`REVIEW_TOOLS_MODE=auto|off` 对比和可选 LLM judge。
 
 另外，`npm run stats` 读取真实使用埋点，和评测互补：评测看质量下限，埋点看真实使用情况。
@@ -70,7 +70,7 @@
 
 ```powershell
 npm run eval            # 42 条用例自检、auto/off 双模式 Prompt 组装与模板检查
-npm run eval:threshold  # 48 对记忆样本的 Dice 阈值（0.30–0.60）扫描
+npm run eval:threshold  # 60 对记忆样本的 Dice 阈值（0.30–0.60）扫描
 ```
 
 ### 在线模型评测
@@ -89,7 +89,7 @@ npm run eval:ai -- --strict
 
 ### `REVIEW_TOOLS_MODE` 消融对比
 
-`scripts/eval-ablation.ts` 会对同一批用例依次运行 `auto`（工具循环）与 `off`（全量预注入）两种模式，输出核心指标对比表（通过率均值与波动区间、平均/P95 耗时、累计 prompt/completion tokens、平均工具调用次数、双口径覆盖率/合规率、降级次数）及分标签通过率对比，报告写入 `eval/ablation-report.md` 与 `eval/ablation-report.json`（已加入 `.gitignore`）。
+`scripts/eval-ablation.ts` 会对同一批用例依次运行 `auto`（工具循环）与 `off`（全量预注入）两种模式，输出核心指标对比表（通过率均值与波动区间、平均/P95 耗时、累计 prompt/completion tokens、平均工具调用次数、双口径覆盖率/合规率、降级次数）及分标签通过率对比（开启 `--judge` 时同步输出 LLM Judge 对比），报告写入 `eval/ablation-report.md` 与 `eval/ablation-report.json`（已加入 `.gitignore`）。
 
 ```powershell
 npm run eval:ablation -- --runs=3
@@ -150,7 +150,7 @@ npm run eval:ablation -- --tags=memory --limit=2 --runs=1  # 小样本验证
 
 说明：
 - `memory`（18/18）、`questions`（12/12）、`restyle`（18/18）、`parent`（9/9）、`performance`（15/15）、`multi-student`（6/6）、`short`（15/15）、`richang`（3/3）在两种模式下都是 100%。
-- 共同失败项主要在 `real-006`（两种模式都是 3/3 未通过，集中在 `jiaoxiao` 栏目覆盖）；`auto` 第 1 轮另有 `long-004` 失败和 `edge-005` 空正文保护报错，后两轮都是 41/42。
+- 共同失败项主要在 `real-006`（两种模式都是 3/3 未通过，集中在 `jiaoxiao` 栏目覆盖）：原用例仅写「下午群里发了自习表现反馈」未点明「家长群」，模型遵守“不编造家长身份”规则归入了 `xueqing`。2026-12-25 评测后已在 `eval/cases.ts` 中将其消除歧义为「下午家长群里发了自习表现反馈」（上方历史实测表保持原样）。`auto` 第 1 轮另有 `long-004` 失败和 `edge-005` 空正文保护报错，后两轮都是 41/42。
 - 在 42 条小记忆集上，两种模式通过率差不多；`auto` 因为多轮回传系统提示词和工具定义，累计 prompt tokens 是 `off` 的约 2.74 倍，但平均和 P95 延迟更低，后续记忆库变大时也方便按需查询。
 
 ### 2. 单轮 42 条 + LLM Judge（前 10 条非追问用例）
@@ -170,7 +170,7 @@ npm run eval:ablation -- --tags=memory --limit=2 --runs=1  # 小样本验证
 | 降级次数 | 0 |
 | LLM judge（10 / 10 成功，0 错误） | 事实一致性 **2.00 / 2**、完整性 **2.00 / 2**、可发送性 **1.90 / 2** |
 
-规则未通过项为 `medium-002`（`xueqing` 实际 0 条）与 `real-006`（`jiaoxiao` 实际 0 条）；judge 10 条中 9 条满分，仅 `short-003` 因正文出现「可再补充」提示语在可发送性维度得 1/2。
+规则未通过项为 `medium-002`（`xueqing` 实际 0 条）与 `real-006`（`jiaoxiao` 实际 0 条，同上，评测后已消除「群里/家长群」歧义）；judge 10 条中 9 条满分，仅 `short-003` 因正文出现「可再补充」提示语在可发送性维度得 1/2。
 
 ## 历史基线（2026-11-26，旧版 30 条集）
 
